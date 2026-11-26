@@ -108,7 +108,9 @@ describe("local selection speech", () => {
     for (const volume of [NaN, -0.1, 1.1]) expect(() => f.speech.read(f.target, "voice", 0.5, volume)).toThrow();
     expect(() => f.speech.read({ ...f.target, text: " " }, "voice", 0.5, 1)).toThrow("containing text");
     expect(() => f.speech.read({ ...f.target, text: "a".repeat(32769) }, "voice", 0.5, 1)).toThrow("32 KiB");
-    f.engine.setSelection({ line: 0, col: 22 }, { line: 0, col: 23 });
+    // A rich-editor/source transaction can still supply exact UTF-16 offsets.
+    // Interactive setSelection now expands these to the complete emoji.
+    f.engine.replaceDocument(f.engine.getText(), { anchor: { line: 0, col: 22 }, head: { line: 0, col: 23 } });
     const split = captureSelection("note", f.engine)!;
     expect(() => f.speech.read(split, "voice", 0.5, 1)).toThrow("source note changed");
     expect(f.transport.start).not.toHaveBeenCalled();

@@ -6,6 +6,8 @@
  * factory stays focused on reactive wiring and public API.
  */
 
+import { graphemeBoundaries, graphemeKind, nextGrapheme, previousGrapheme, snapGrapheme } from "./graphemes";
+
 // ─── Types ──────────────────────────────────────────────────────────
 
 export interface Pos {
@@ -58,18 +60,28 @@ export function clamp(pos: Pos, lines: string[]): Pos {
 
 export function findWordBoundaryLeft(line: string, col: number): number {
   if (col <= 0) return 0;
-  let i = col - 1;
-  while (i > 0 && /\s/.test(line[i])) i--;
-  while (i > 0 && /\w/.test(line[i - 1])) i--;
-  return i;
+  const boundaries = graphemeBoundaries(line);
+  let index = boundaries.findIndex(boundary => boundary >= col) - 1;
+  if (index < 0) index = boundaries.length - 2;
+  const kindAt = (i: number) => graphemeKind(line.slice(boundaries[i], boundaries[i + 1]));
+  while (index > 0 && kindAt(index) === "space") index--;
+  if (kindAt(index) === "word") {
+    while (index > 0 && kindAt(index - 1) === "word") index--;
+  }
+  return boundaries[index] ?? 0;
 }
 
 export function findWordBoundaryRight(line: string, col: number): number {
   if (col >= line.length) return line.length;
-  let i = col;
-  while (i < line.length && /\w/.test(line[i])) i++;
-  while (i < line.length && /\s/.test(line[i])) i++;
-  return i;
+  const boundaries = graphemeBoundaries(line);
+  let index = Math.max(0, boundaries.findIndex(boundary => boundary > col) - 1);
+  const kindAt = (i: number) => graphemeKind(line.slice(boundaries[i], boundaries[i + 1]));
+  const kind = kindAt(index++);
+  if (kind === "word") {
+    while (index < boundaries.length - 1 && kindAt(index) === "word") index++;
+  }
+  while (index < boundaries.length - 1 && kindAt(index) === "space") index++;
+  return boundaries[index];
 }
 
 export function adjustPosAfterDelete(pos: Pos, from: Pos, to: Pos): Pos {
@@ -83,6 +95,12 @@ export function adjustPosAfterDelete(pos: Pos, from: Pos, to: Pos): Pos {
   }
   // On a later line — shift line number
   return { line: pos.line - (to.line - from.line), col: pos.col };
+}
+
+export function adjustPosAfterInsert(pos: Pos, at: Pos, insertedEnd: Pos): Pos {
+  if (pos.line < at.line || (pos.line === at.line && pos.col < at.col)) return pos;
+  if (pos.line === at.line) return { line: insertedEnd.line, col: insertedEnd.col + pos.col - at.col };
+  return { line: pos.line + insertedEnd.line - at.line, col: pos.col };
 }
 
 export function deduplicateCursors(primary: Pos, extras: Pos[]): { primary: Pos; extras: Pos[] } {
@@ -126,8 +144,10 @@ export function backspaceAtPos(ls: string[], pos: Pos): { lines: string[]; newPo
   const result = ls.slice();
   if (pos.col > 0) {
     const line = result[pos.line];
-    result[pos.line] = line.slice(0, pos.col - 1) + line.slice(pos.col);
-    return { lines: result, newPos: { line: pos.line, col: pos.col - 1 } };
+    const start = previousGrapheme(line, pos.col);
+    const end = snapGrapheme(line, pos.col, "after");
+    result[pos.line] = line.slice(0, start) + line.slice(end);
+    return { lines: result, newPos: { line: pos.line, col: start } };
   }
   if (pos.line > 0) {
     const prevLen = result[pos.line - 1].length;
@@ -142,7 +162,7 @@ export function deleteForwardAtPos(ls: string[], pos: Pos): string[] {
   const result = ls.slice();
   const line = result[pos.line];
   if (pos.col < line.length) {
-    result[pos.line] = line.slice(0, pos.col) + line.slice(pos.col + 1);
+    result[pos.line] = line.slice(0, snapGrapheme(line, pos.col, "before")) + line.slice(nextGrapheme(line, pos.col));
   } else if (pos.line < result.length - 1) {
     result[pos.line] = line + result[pos.line + 1];
     result.splice(pos.line + 1, 1);

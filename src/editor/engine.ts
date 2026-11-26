@@ -17,6 +17,7 @@
 
 import { createSignal, batch } from "solid-js";
 import { getCharWidth, pixelToCol } from "./text-measure";
+import { nextGrapheme, previousGrapheme, snapGrapheme } from "./graphemes";
 import type { SearchMatch } from "../lib/ipc";
 
 // ─── Re-exports from extracted modules ─────────────────────────────
@@ -41,6 +42,7 @@ export {
   findWordBoundaryLeft,
   findWordBoundaryRight,
   adjustPosAfterDelete,
+  adjustPosAfterInsert,
   deduplicateCursors,
   insertAtPos,
   backspaceAtPos,
@@ -67,6 +69,7 @@ import {
   findWordBoundaryLeft,
   findWordBoundaryRight,
   adjustPosAfterDelete,
+  adjustPosAfterInsert,
   deduplicateCursors,
   insertAtPos,
   backspaceAtPos,
@@ -173,7 +176,21 @@ export function createEditorEngine(initialText: string = "", filePath?: string) 
     lastEditTime = now;
   }
 
-  function afterEdit() {
+  function clampCaret(pos: Pos, ls = lines(), bias: "nearest" | "after" = "nearest"): Pos {
+    const p = clamp(pos, ls);
+    return { line: p.line, col: snapGrapheme(ls[p.line], p.col, bias) };
+  }
+
+  function afterEdit(normalizeCarets = true, bias: "nearest" | "after" = "nearest") {
+    // Edits can join two clusters (e.g. deleting a newline before a combining mark).
+    // Rich-editor transactions retain their exact source offsets.
+    if (normalizeCarets) {
+      const positions = deduplicateCursors(clampCaret(cursor(), lines(), bias), extras().map(p => clampCaret(p, lines(), bias)));
+      setCursor(positions.primary);
+      setExtras(positions.extras);
+      const selection = sel();
+      if (selection) setSel({ anchor: clampCaret(selection.anchor), head: clampCaret(selection.head) });
+    }
     desiredCol = null;
     setDirty(true);
     setEditSeq(s => s + 1);
@@ -254,11 +271,11 @@ export function createEditorEngine(initialText: string = "", filePath?: string) 
 
     setCursor(pos: Pos) {
       desiredCol = null;
-      batch(() => { setCursor(clamp(pos, lines())); setSel(null); });
+      batch(() => { setCursor(clampCaret(pos)); setSel(null); });
     },
 
     addCursor(pos: Pos) {
-      const clamped = clamp(pos, lines());
+      const clamped = clampCaret(pos);
       const key = `${clamped.line}:${clamped.col}`;
       const primaryKey = `${cursor().line}:${cursor().col}`;
       if (key === primaryKey) return; // Already at primary cursor
@@ -274,9 +291,16 @@ export function createEditorEngine(initialText: string = "", filePath?: string) 
 
     setSelection(anchor: Pos, head: Pos) {
       const ls = lines();
+      const [start, end] = orderPositions(clamp(anchor, ls), clamp(head, ls));
+      const collapsed = start.line === end.line && start.col === end.col;
+      const from = { line: start.line, col: snapGrapheme(ls[start.line], start.col, collapsed ? "nearest" : "before") };
+      const to = { line: end.line, col: snapGrapheme(ls[end.line], end.col, collapsed ? "nearest" : "after") };
+      const forward = anchor.line < head.line || (anchor.line === head.line && anchor.col <= head.col);
+      const selection = forward ? { anchor: from, head: to } : { anchor: to, head: from };
+      desiredCol = null;
       batch(() => {
-        setSel({ anchor: clamp(anchor, ls), head: clamp(head, ls) });
-        setCursor(clamp(head, ls));
+        setSel(selection);
+        setCursor(selection.head);
       });
     },
 
@@ -298,14 +322,14 @@ export function createEditorEngine(initialText: string = "", filePath?: string) 
 
       switch (dir) {
         case "left":
-          if (p.col > 0) next = { line: p.line, col: p.col - 1 };
+          if (p.col > 0) next = { line: p.line, col: previousGrapheme(ls[p.line], p.col) };
           else if (p.line > 0) next = { line: p.line - 1, col: ls[p.line - 1].length };
           else next = p;
           desiredCol = null;
           break;
         case "right": {
           const len = ls[p.line]?.length ?? 0;
-          if (p.col < len) next = { line: p.line, col: p.col + 1 };
+          if (p.col < len) next = { line: p.line, col: nextGrapheme(ls[p.line], p.col) };
           else if (p.line < ls.length - 1) next = { line: p.line + 1, col: 0 };
           else next = p;
           desiredCol = null;
@@ -327,6 +351,7 @@ export function createEditorEngine(initialText: string = "", filePath?: string) 
         }
       }
 
+      next = clampCaret(next, ls);
       batch(() => {
         if (extend) {
           const anchor = sel()?.anchor ?? p;
@@ -415,11 +440,12 @@ export function createEditorEngine(initialText: string = "", filePath?: string) 
           // Multi-cursor: adjust extras for the deleted selection, then insert
           const adjusted = extras().map(p => adjustPosAfterDelete(p, from, to));
           const all = [pos, ...adjusted].sort((a, b) => b.line !== a.line ? b.line - a.line : b.col - a.col);
-          const newPositions: Pos[] = [];
+          let newPositions: Pos[] = [];
           // Back-to-front so earlier positions stay valid
           for (const p of all) {
             const r2 = insertAtPos(ls, p, text);
             ls = r2.lines;
+            newPositions = newPositions.map(pos => adjustPosAfterInsert(pos, p, r2.newPos));
             newPositions.push(r2.newPos);
           }
           newPositions.reverse();
@@ -437,10 +463,11 @@ export function createEditorEngine(initialText: string = "", filePath?: string) 
       } else if (extras().length > 0) {
         // Multi-cursor insert (no selection) — back-to-front order
         const all = [cursor(), ...extras()].sort((a, b) => b.line !== a.line ? b.line - a.line : b.col - a.col);
-        const newPositions: Pos[] = [];
+        let newPositions: Pos[] = [];
         for (const p of all) {
           const r = insertAtPos(ls, p, text);
           ls = r.lines;
+          newPositions = newPositions.map(pos => adjustPosAfterInsert(pos, p, r.newPos));
           newPositions.push(r.newPos);
         }
         newPositions.reverse();
@@ -452,7 +479,7 @@ export function createEditorEngine(initialText: string = "", filePath?: string) 
         const r = insertAtPos(ls, pos, text);
         batch(() => { setLines(r.lines); setCursor(r.newPos); });
       }
-      afterEdit();
+      afterEdit(true, "after");
     },
 
     backspace() {
@@ -464,10 +491,11 @@ export function createEditorEngine(initialText: string = "", filePath?: string) 
         batch(() => { setLines(r.lines); setCursor(r.pos); setSel(null); });
       } else if (extras().length > 0) {
         const all = [cursor(), ...extras()].sort((a, b) => b.line !== a.line ? b.line - a.line : b.col - a.col);
-        const newPositions: Pos[] = [];
+        let newPositions: Pos[] = [];
         for (const p of all) {
           const r = backspaceAtPos(ls, p);
           ls = r.lines;
+          newPositions = newPositions.map(pos => adjustPosAfterDelete(pos, r.newPos, p));
           newPositions.push(r.newPos);
         }
         newPositions.reverse();
@@ -489,9 +517,13 @@ export function createEditorEngine(initialText: string = "", filePath?: string) 
         batch(() => { setLines(r.lines); setCursor(r.pos); setSel(null); });
       } else if (extras().length > 0) {
         const all = [cursor(), ...extras()].sort((a, b) => b.line !== a.line ? b.line - a.line : b.col - a.col);
-        const newPositions: Pos[] = [];
+        let newPositions: Pos[] = [];
         for (const p of all) {
+          const end = p.col < ls[p.line].length
+            ? { line: p.line, col: nextGrapheme(ls[p.line], p.col) }
+            : p.line < ls.length - 1 ? { line: p.line + 1, col: 0 } : p;
           ls = deleteForwardAtPos(ls, p);
+          newPositions = newPositions.map(pos => adjustPosAfterDelete(pos, p, end));
           newPositions.push(p);
         }
         newPositions.reverse();
@@ -622,7 +654,7 @@ export function createEditorEngine(initialText: string = "", filePath?: string) 
       const localCol = c.col - (rows[currentRow]?.startCol ?? 0);
       if (desiredCol === null) desiredCol = localCol;
       const newCol = targetDr.startCol + Math.min(desiredCol, targetDr.text.length);
-      const next = { line: targetDr.bufferLine, col: newCol };
+      const next = clampCaret({ line: targetDr.bufferLine, col: newCol });
 
       batch(() => {
         if (extend) {
@@ -1019,7 +1051,7 @@ export function createEditorEngine(initialText: string = "", filePath?: string) 
         setSel(selection.anchor.line === selection.head.line && selection.anchor.col === selection.head.col
           ? null : { anchor: clamp(selection.anchor, lines()), head: clamp(selection.head, lines()) });
         setExtras([]);
-        afterEdit();
+        afterEdit(false);
       });
     },
 

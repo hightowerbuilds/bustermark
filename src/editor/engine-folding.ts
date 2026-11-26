@@ -6,7 +6,8 @@
  * renderer (for standalone computation).
  */
 
-import { isWideChar, stringDisplayWidth } from "./text-measure";
+import { graphemeDisplayWidth, stringDisplayWidth } from "./text-measure";
+import { graphemeBoundaries } from "./graphemes";
 import { PADDING_LEFT, type DisplayRow } from "./engine-text-ops";
 
 /** Compute the range of lines that a fold at `startLine` covers (indentation-based). */
@@ -66,24 +67,24 @@ export function computeDisplayRows(
       continue;
     }
     // Slow path: word-wrap by accumulating pixel width
-    let col = 0;
-    while (col < line.length) {
+    const boundaries = graphemeBoundaries(line);
+    let start = 0;
+    while (start < boundaries.length - 1) {
       let px = 0;
-      let end = col;
-      while (end < line.length) {
-        const cw = isWideChar(line.charCodeAt(end)) ? charW * 2 : charW;
-        if (px + cw > maxWidth && end > col) break;
+      let end = start;
+      let wordBreak = start;
+      while (end < boundaries.length - 1) {
+        const grapheme = line.slice(boundaries[end], boundaries[end + 1]);
+        const cw = graphemeDisplayWidth(grapheme) * charW;
+        if (px + cw > maxWidth && end > start) break;
         px += cw;
         end++;
+        if (/^\s/.test(grapheme)) wordBreak = end;
       }
-      // Try to break at a word boundary
-      if (end < line.length) {
-        let breakAt = end;
-        while (breakAt > col + 1 && !/\s/.test(line[breakAt - 1])) breakAt--;
-        if (breakAt > col + 1) end = breakAt;
-      }
-      rows.push({ bufferLine: i, startCol: col, text: line.slice(col, end) });
-      col = end;
+      if (end < boundaries.length - 1 && wordBreak > start) end = wordBreak;
+      const col = boundaries[start];
+      rows.push({ bufferLine: i, startCol: col, text: line.slice(col, boundaries[end]) });
+      start = end;
     }
   }
 

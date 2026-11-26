@@ -10,6 +10,7 @@
  */
 
 import { stringDisplayWidth } from "./text-measure";
+import { graphemeBoundaries, hasSimpleColumns } from "./graphemes";
 
 // ── Glyph Atlas ──────────────────────────────────────────────
 
@@ -384,7 +385,9 @@ export class WebGLTextContext {
   queueText(text: string, x: number, y: number, color: string, charW: number, baselineY = this.atlas.baseline): void {
     if (!text) return;
     let offset = 0;
-    for (const character of text) {
+    const boundaries = hasSimpleColumns(text) ? null : graphemeBoundaries(text);
+    const characters = boundaries ? boundaries.slice(1).map((end, i) => text.slice(boundaries[i], end)) : text;
+    for (const character of characters) {
       const glyph = this.atlas.getGlyph(character, color);
       if (glyph.w > 0) {
         this.renderer.addChar(x + offset - GLYPH_PAD, y + baselineY - this.atlas.baseline, glyph, ATLAS_SIZE);

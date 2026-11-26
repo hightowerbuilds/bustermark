@@ -29,6 +29,22 @@ function fixture(canSave: (id: string) => boolean = () => true) {
 beforeEach(() => vi.clearAllMocks());
 
 describe("writing document saves", () => {
+  it("round-trips grapheme edits and undo through save and UTF-8 reload", async () => {
+    const { engine, actions } = fixture();
+    const original = "cafe\u0301 😀 🇺🇸 👩🏽‍💻\r\nnext";
+    engine.loadText(original);
+    engine.setCursor({ line: 0, col: "cafe\u0301 😀 🇺🇸 👩🏽‍💻".length });
+    engine.backspace();
+    await actions.saveTab("file_1");
+    const saved = vi.mocked(writeTextFile).mock.calls[0][1];
+    expect(saved).toBe("cafe\u0301 😀 🇺🇸 \nnext");
+    const reloaded = createEditorEngine(new TextDecoder().decode(new TextEncoder().encode(saved)));
+    expect(reloaded.getText()).toBe("cafe\u0301 😀 🇺🇸 \nnext");
+    expect(reloaded.lineEnding()).toBe("LF");
+    engine.undo();
+    await actions.saveTab("file_1");
+    expect(writeTextFile).toHaveBeenLastCalledWith("/notes/Draft.md", original.replace(/\r\n/g, "\n"));
+  });
   it("blocks saves for unresolved external changes and preserves the dirty buffer", async () => {
     const { engine, actions } = fixture(() => false);
     await expect(actions.saveTab("file_1")).rejects.toThrow("external file change");

@@ -6,6 +6,7 @@
  */
 
 import { prepareWithSegments, layoutWithLines } from "@chenglou/pretext";
+import { graphemeBoundaries, hasSimpleColumns, snapGrapheme } from "./graphemes";
 
 export const DEFAULT_FONT_FAMILY = "JetBrains Mono, Menlo, Monaco, Consolas, monospace";
 export let FONT_FAMILY = DEFAULT_FONT_FAMILY;
@@ -89,14 +90,20 @@ export function isWideChar(code: number): boolean {
 
 /**
  * Returns the display width of a string in cell units.
- * Wide characters count as 2, everything else as 1.
+ * Wide characters and emoji count as 2; other graphemes occupy one cell.
  */
 export function stringDisplayWidth(text: string): number {
+  if (hasSimpleColumns(text)) return text.length;
   let w = 0;
-  for (let i = 0; i < text.length; i++) {
-    w += isWideChar(text.charCodeAt(i)) ? 2 : 1;
-  }
+  const boundaries = graphemeBoundaries(text);
+  for (let i = 1; i < boundaries.length; i++) w += graphemeDisplayWidth(text.slice(boundaries[i - 1], boundaries[i]));
   return w;
+}
+
+/** Cell-width approximation shared by wrapping, caret placement, and hit testing. */
+export function graphemeDisplayWidth(grapheme: string): number {
+  return isWideChar(grapheme.codePointAt(0) ?? 0)
+    || /\p{Emoji_Presentation}|\uFE0F|\u20E3/u.test(grapheme) ? 2 : 1;
 }
 
 /**
@@ -104,10 +111,12 @@ export function stringDisplayWidth(text: string): number {
  * Accounts for wide characters before the column.
  */
 export function colToPixel(text: string, col: number, charW: number): number {
+  if (hasSimpleColumns(text)) return Math.max(0, Math.min(col, text.length)) * charW;
   let px = 0;
-  const end = Math.min(col, text.length);
-  for (let i = 0; i < end; i++) {
-    px += isWideChar(text.charCodeAt(i)) ? charW * 2 : charW;
+  const end = snapGrapheme(text, col);
+  const boundaries = graphemeBoundaries(text);
+  for (let i = 1; i < boundaries.length && boundaries[i] <= end; i++) {
+    px += graphemeDisplayWidth(text.slice(boundaries[i - 1], boundaries[i])) * charW;
   }
   return px;
 }
@@ -117,10 +126,12 @@ export function colToPixel(text: string, col: number, charW: number): number {
  * Rounds to the nearest character boundary. Inverse of colToPixel.
  */
 export function pixelToCol(text: string, pixelX: number, charW: number): number {
+  if (hasSimpleColumns(text)) return Math.max(0, Math.min(Math.round(pixelX / charW), text.length));
   let px = 0;
-  for (let i = 0; i < text.length; i++) {
-    const w = isWideChar(text.charCodeAt(i)) ? charW * 2 : charW;
-    if (px + w / 2 > pixelX) return i;
+  const boundaries = graphemeBoundaries(text);
+  for (let i = 1; i < boundaries.length; i++) {
+    const w = graphemeDisplayWidth(text.slice(boundaries[i - 1], boundaries[i])) * charW;
+    if (px + w / 2 > pixelX) return boundaries[i - 1];
     px += w;
   }
   return text.length;
