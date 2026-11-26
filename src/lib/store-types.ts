@@ -42,6 +42,9 @@ export interface BusterStoreState {
   dirtyCloseFileName: string;
   extChangeTabId: string | null;
   extChangeFileName: string;
+  extChangeDismissed: boolean;
+  extChangeRevision: number;
+  extChangeDiskText: string | null;
 
   // ── Editor data ────────────────────────────────────────
   searchMatches: SearchMatch[];

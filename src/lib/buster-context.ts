@@ -54,7 +54,7 @@ export interface BusterActions {
 
   // Dialog results
   handleDirtyCloseResult(result: DirtyCloseResult): Promise<void>;
-  handleExternalChangeResult(result: ExternalChangeResult): void;
+  handleExternalChangeResult(result: ExternalChangeResult, revision?: number): void;
 
   // Derived accessors
   activeTab(): Tab | undefined;

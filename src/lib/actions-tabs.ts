@@ -20,7 +20,7 @@ export function createTabActions(
   store: BusterStoreState,
   setStore: SetStoreFunction<BusterStoreState>,
   engines: EngineMap,
-  extChangeDiskContent: { value: string; resolve?: (result: ExternalChangeResult) => void },
+  extChangeDiskContent: { value: string; resolve?: (result: ExternalChangeResult, revision?: number) => void },
   writeFileSmart: (path: string, content: string, mustExist?: boolean) => Promise<void>,
   pendingNotes: Map<string, Promise<void>> = new Map(),
   queueSave: (tabId: string, save: () => Promise<void>) => Promise<void> = (_tabId, save) => save(),
@@ -152,8 +152,12 @@ export function createTabActions(
     doTabClose(tabId);
   }
 
-  function handleExternalChangeResult(result: ExternalChangeResult) {
-    if (extChangeDiskContent.resolve) { extChangeDiskContent.resolve(result); return; }
+  function handleExternalChangeResult(result: ExternalChangeResult, revision?: number) {
+    if (extChangeDiskContent.resolve) { extChangeDiskContent.resolve(result, revision); return; }
+    if (result === "dismiss" || result === "review") {
+      setStore("extChangeDismissed", result === "dismiss");
+      return;
+    }
     const tabId = store.extChangeTabId;
     setStore("extChangeTabId", null);
     if (!tabId) return;

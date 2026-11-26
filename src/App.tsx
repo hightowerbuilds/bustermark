@@ -449,6 +449,14 @@ const App: Component = () => {
       <ExternalChangeDialog
         visible={store.extChangeTabId !== null}
         fileName={store.extChangeFileName}
+        dismissed={store.extChangeDismissed}
+        revision={store.extChangeRevision}
+        diskText={store.extChangeDiskText}
+        mineText={(() => {
+          engines.revision();
+          const id = store.extChangeTabId;
+          return id ? engines.get(id)?.getText() ?? store.fileTexts[id] ?? "" : "";
+        })()}
         onResult={actions.handleExternalChangeResult}
       />
     </div>

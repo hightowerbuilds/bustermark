@@ -38,7 +38,8 @@ describe("session restoration", () => {
     expect(restored.fileTexts.file_1).toBe("unsaved text");
     expect(restored.tabs[0]).toMatchObject({ dirty: true, restoredCursor: { line: 3, col: 2 } });
     expect(restored.scrollPositions.file_1).toBe(120);
-    expect(io.readFile).not.toHaveBeenCalled();
+    expect(io.readFile).toHaveBeenCalledWith("/notes/Draft.md");
+    expect(restored.conflicts).toEqual([{ tabId: "file_1", name: "Draft.md", text: "disk text" }]);
   });
 
   it("keeps distinct untitled drafts and accepts an intentionally empty buffer", async () => {
@@ -50,6 +51,26 @@ describe("session restoration", () => {
     ]), io);
     expect(restored.fileTexts).toEqual({ file_1: "first draft", file_2: "" });
     expect(restored.tabs).toHaveLength(2);
+    expect(restored.conflicts).toEqual([]);
+    expect(io.readFile).not.toHaveBeenCalled();
+  });
+
+  it("does not flag identical recovered and disk text, allowing CRLF on disk", async () => {
+    const io = deps();
+    io.readFile.mockResolvedValue("same\r\ntext");
+    io.readBackup.mockResolvedValue("same\ntext");
+    const restored = await prepareSessionRestore(session([tab({ dirty: true, backup_key: "aa" })]), io);
+    expect(restored.conflicts).toEqual([]);
+    expect(restored.fileTexts.file_1).toBe("same\ntext");
+  });
+
+  it("protects a recovered draft when its disk version is missing or unreadable", async () => {
+    const io = deps();
+    io.readFile.mockRejectedValue(new Error("unavailable"));
+    const restored = await prepareSessionRestore(session([tab({ dirty: true, backup_key: "aa" })]), io);
+    expect(restored.fileTexts.file_1).toBe("unsaved text");
+    expect(restored.tabs[0].dirty).toBe(true);
+    expect(restored.conflicts).toEqual([{ tabId: "file_1", name: "Draft.md", text: null }]);
   });
 
   it("skips retired panels, shells from older versions, and missing clean files", async () => {

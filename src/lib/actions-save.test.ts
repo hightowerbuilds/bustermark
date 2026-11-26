@@ -63,6 +63,21 @@ describe("writing document saves", () => {
     expect(store.tabs[0].dirty).toBe(true);
     expect(engine.getText()).toContain("New writing: ");
   });
+  it("keeps a draft dirty for recovery if a conflict arrives during an in-flight save", async () => {
+    let release!: () => void;
+    let allowed = true;
+    vi.mocked(writeTextFile).mockImplementationOnce(() => new Promise<void>(resolve => { release = resolve; }));
+    const { engine, store, actions } = fixture(() => allowed);
+    const pending = actions.saveTab("file_1");
+    await vi.waitFor(() => expect(writeTextFile).toHaveBeenCalledOnce());
+    allowed = false;
+    release();
+    await pending;
+    expect(engine.dirty()).toBe(true);
+    expect(store.tabs[0].dirty).toBe(true);
+    await expect(actions.saveTab("file_1")).rejects.toThrow("external file change");
+    expect(writeTextFile).toHaveBeenCalledOnce();
+  });
   it("waits for a queued save and writes edits made during the previous save", async () => {
     let release!: () => void;
     vi.mocked(writeTextFile).mockImplementationOnce(() => new Promise<void>(resolve => { release = resolve; }));

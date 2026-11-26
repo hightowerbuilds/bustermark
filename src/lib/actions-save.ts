@@ -49,7 +49,7 @@ export function createSaveActions(
     // A concurrent rename/move/delete must not restore the old file identity.
     const currentTab = store.tabs.find(t => t.id === tab.id);
     if (!currentTab || currentTab.path !== originalPath) return;
-    if (engine.editSeq() === savedRevision) engine.markClean();
+    if (engine.editSeq() === savedRevision && canSave(tab.id)) engine.markClean();
 
     const fileName = basename(savePath);
     setStore("tabs", store.tabs.map(t =>

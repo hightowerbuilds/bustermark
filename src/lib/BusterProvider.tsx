@@ -116,6 +116,9 @@ const INITIAL_STATE: BusterStoreState = {
   dirtyCloseFileName: "",
   extChangeTabId: null,
   extChangeFileName: "",
+  extChangeDismissed: false,
+  extChangeRevision: 0,
+  extChangeDiskText: null,
 
   searchMatches: [],
   currentSearchIdx: -1,
@@ -157,6 +160,9 @@ const BusterProvider: Component<{ children: JSX.Element }> = (props) => {
     present: conflict => batch(() => {
       setStore("extChangeTabId", conflict?.tabId ?? null);
       setStore("extChangeFileName", conflict?.name ?? "");
+      setStore("extChangeDismissed", conflict?.dismissed ?? false);
+      setStore("extChangeRevision", conflict?.revision ?? 0);
+      setStore("extChangeDiskText", conflict?.text ?? null);
     }),
     loaded: id => { setStore("tabs", tab => tab.id === id, "dirty", false); showInfo("Loaded from disk; Undo restores your previous writing"); },
   });
@@ -500,6 +506,10 @@ const BusterProvider: Component<{ children: JSX.Element }> = (props) => {
         setStore("fileTexts", restored.fileTexts);
         setStore("scrollPositions", restored.scrollPositions);
         setStore("tabs", restored.tabs);
+        // Protect recovered drafts before any editor mounts or autosave can run.
+        for (const conflict of restored.conflicts) {
+          externalChanges.receive(conflict.tabId, conflict.name, conflict.text);
+        }
         restoredTabId = restored.activeTabId;
         for (const tab of restored.tabs) {
           const file = tab.id.match(/^file_(\d+)$/);

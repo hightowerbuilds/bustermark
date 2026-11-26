@@ -17,6 +17,7 @@ export async function prepareSessionRestore(session: SessionState, deps: Restore
   const fileTexts: Record<string, string> = {};
   const scrollPositions: Record<string, number> = {};
   const skipped: string[] = [];
+  const conflicts: Array<{ tabId: string; name: string; text: string | null }> = [];
   const seen = new Set<string>();
   for (const saved of session.tabs) {
     if (!saved.id || seen.has(saved.id) || ["__proto__", "constructor", "prototype"].includes(saved.id)) {
@@ -31,6 +32,15 @@ export async function prepareSessionRestore(session: SessionState, deps: Restore
         const backup = await deps.readBackup(saved.backup_key);
         if (backup === null) throw new Error(`Unsaved backup is unavailable for ${saved.name}; session saves are paused.`);
         text = backup;
+        if (saved.path) {
+          // A dirty backup may predate an external edit, including one made while
+          // the app was closed. Never let restoring the draft authorize autosave.
+          let disk: string | null = null;
+          try { disk = await deps.readFile(saved.path); } catch { /* Preserve the draft and block saving. */ }
+          if (disk === null || disk.replace(/\r\n/g, "\n") !== text.replace(/\r\n/g, "\n")) {
+            conflicts.push({ tabId: saved.id, name: saved.name, text: disk });
+          }
+        }
       } else if (saved.path) {
         try { text = await deps.readFile(saved.path); }
         catch { skipped.push(saved.name); continue; }
@@ -58,5 +68,5 @@ export async function prepareSessionRestore(session: SessionState, deps: Restore
     ?? tabs.find(tab => tab.id === legacyActive)?.id ?? tabs[0]?.id ?? null;
   const splitView = restoreSplitView(session.split_view, new Set(tabs.map(tab => tab.id)));
   if (splitView && !splitSide(splitView, activeTabId)) activeTabId = splitView.leftTabId;
-  return { tabs, fileTexts, scrollPositions, skipped, activeTabId, splitView };
+  return { tabs, fileTexts, scrollPositions, skipped, activeTabId, splitView, conflicts };
 }

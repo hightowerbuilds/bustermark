@@ -27,7 +27,7 @@ export interface ActionDeps {
   store: BusterStoreState;
   setStore: SetStoreFunction<BusterStoreState>;
   engines: EngineMap;
-  extChangeDiskContent: { value: string; resolve?: (result: import("../ui/ExternalChangeDialog").ExternalChangeResult) => void };
+  extChangeDiskContent: { value: string; resolve?: (result: import("../ui/ExternalChangeDialog").ExternalChangeResult, revision?: number) => void };
   canSave?: (tabId: string) => boolean;
   /** The colors of a saved color scheme, for `theme_mode: "scheme"`. */
   schemeColors?: (id: string) => SchemeColors | undefined;

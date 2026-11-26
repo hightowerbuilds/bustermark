@@ -10,6 +10,47 @@ function fixture() {
   return { tabs, engines, present, loaded, changes };
 }
 describe("external edit conflicts", () => {
+  it("keeps dismissed conflicts protected and reviews queued notes without redirecting a choice", () => {
+    const { changes, engines, present } = fixture();
+    changes.receive("a", "A", "disk a");
+    changes.receive("b", "B", "disk b");
+    changes.resolve("dismiss");
+    expect(changes.has("a")).toBe(true);
+    expect(present).toHaveBeenLastCalledWith(expect.objectContaining({ tabId: "b", dismissed: false }));
+    changes.resolve("load-disk");
+    expect(engines.get("b")!.getText()).toBe("disk b");
+    expect(engines.get("a")!.getText()).toBe("my a");
+    expect(present).toHaveBeenLastCalledWith(expect.objectContaining({ tabId: "a", dismissed: true }));
+    changes.resolve("review");
+    expect(present).toHaveBeenLastCalledWith(expect.objectContaining({ tabId: "a", dismissed: false }));
+    expect(changes.has("a")).toBe(true);
+  });
+
+  it("reopens newer disk changes and refuses a decision from an older dialog", () => {
+    const { changes, engines, present } = fixture();
+    changes.receive("a", "A", "disk v1");
+    const firstRevision = present.mock.lastCall![0].revision;
+    changes.resolve("dismiss", firstRevision);
+    changes.receive("a", "A", "disk v2");
+    changes.resolve("keep-mine", firstRevision);
+    changes.resolve("load-disk", firstRevision);
+    expect(changes.has("a")).toBe(true);
+    expect(engines.get("a")!.getText()).toBe("my a");
+    expect(present).toHaveBeenLastCalledWith(expect.objectContaining({ text: "disk v2", dismissed: false }));
+    changes.resolve("load-disk", present.mock.lastCall![0].revision);
+    expect(engines.get("a")!.getText()).toBe("disk v2");
+  });
+
+  it("does not turn an unavailable disk version into an empty document", () => {
+    const { changes, engines } = fixture();
+    changes.receive("a", "A", null);
+    changes.resolve("load-disk");
+    expect(changes.has("a")).toBe(true);
+    expect(engines.get("a")!.getText()).toBe("my a");
+    changes.resolve("dismiss");
+    expect(changes.has("a")).toBe(true);
+  });
+
   it("queues conflicts, protects every pending note, and loads the newest disk text with undo", () => {
     const { changes, engines, present } = fixture();
     changes.receive("a", "A", "disk a"); changes.receive("b", "B", "disk b");
