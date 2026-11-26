@@ -23,6 +23,21 @@ const id = (value: unknown) => typeof value === "string" && /^[a-zA-Z0-9-]{1,128
 const sessionId = (value: unknown) => typeof value === "string" && /^[a-zA-Z0-9_-]{1,128}$/.test(value);
 const invalid = (): never => { throw new Error("Saved chat history is invalid. The original file has been preserved."); };
 
+/** Title from the first message, including messages sent with attachments alone. */
+export function automaticChatTitle(entries: AssistantEntry[]): string {
+  const first = entries.find(entry => entry.kind === "user");
+  const text = first?.text.replace(/\s+/g, " ").trim();
+  // Attachment metadata in older archives was optional and not schema-validated.
+  const names = Array.isArray(first?.attachments)
+    ? first.attachments.flatMap(attachment => object(attachment) && typeof attachment.name === "string"
+      && attachment.name.trim() ? [attachment.name.replace(/\s+/g, " ").trim()] : []).join(", ")
+    : "";
+  // Do not split an emoji's surrogate pair: the native JSON writer needs valid Unicode.
+  // Seventy code points need at most 140 code units; avoid expanding an entire message.
+  const title = (text || names || "New chat").slice(0, 140);
+  return Array.from(title).slice(0, 70).join("");
+}
+
 /** Validate the entire archive before publishing it or enabling saves. Pending actions are never replayed. */
 export function readChatArchive(value: unknown): ChatArchive | null {
   if (value === null) return null;
@@ -30,7 +45,7 @@ export function readChatArchive(value: unknown): ChatArchive | null {
   const archive: ChatArchive = JSON.parse(JSON.stringify(value));
   const seen = new Set<string>();
   for (const chat of archive.chats) {
-    if (!object(chat) || !id(chat.id) || seen.has(chat.id) || typeof chat.title !== "string" || !chat.title.trim()
+    if (!object(chat) || !id(chat.id) || seen.has(chat.id) || typeof chat.title !== "string"
       || typeof chat.titleEdited !== "boolean" || !finite(chat.createdAt) || !finite(chat.updatedAt)
       || typeof chat.model !== "string" || !EFFORTS.includes(chat.effort) || typeof chat.draft !== "string"
       || typeof chat.inFlight !== "boolean"
@@ -61,6 +76,9 @@ export function readChatArchive(value: unknown): ChatArchive | null {
         default: return invalid();
       }
     }
+    // Older attachment-only sends wrote an empty title. Repair the cloned
+    // metadata after validating the transcript; never discard the conversation.
+    if (!chat.title.trim()) chat.title = automaticChatTitle(chat.entries);
     // Archives saved alongside local Ollama models carry fields that no longer apply.
     const legacy = chat as Partial<Record<"lastProvider" | "localHistory", unknown>>;
     delete legacy.lastProvider; delete legacy.localHistory;

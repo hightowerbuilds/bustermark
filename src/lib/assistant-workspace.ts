@@ -3,7 +3,7 @@ import { batch, createEffect, createRoot, untrack } from "solid-js";
 import { createStore } from "solid-js/store";
 import { createAssistant, type AssistantDeps, type AssistantService, type AssistantState } from "./assistant";
 import type { AiProvider } from "./ai-oneshot";
-import { readChatArchive, chatPreview, type ChatHistoryStorage, type SavedChat, type ChatArchive } from "./chat-history";
+import { readChatArchive, chatPreview, automaticChatTitle, type ChatHistoryStorage, type SavedChat, type ChatArchive } from "./chat-history";
 
 interface WorkspaceDeps extends Omit<AssistantDeps, "transport" | "initial" | "id" | "defaultProvider"> {
   /** The provider for a new chat when there is no chat to take it from (Settings › AI). */
@@ -61,7 +61,7 @@ export function createAssistantWorkspace(deps: WorkspaceDeps) {
           const index = records.findIndex(chat => chat.id === id); if (index < 0) return;
           const first = snapshot.entries.find(entry => entry.kind === "user");
           setRecords(index, "updatedAt", Date.now());
-          if (!records[index].titleEdited && first?.kind === "user") setRecords(index, "title", first.text.replace(/\s+/g, " ").slice(0, 70));
+          if (!records[index].titleEdited && first?.kind === "user") setRecords(index, "title", automaticChatTitle(snapshot.entries));
           changed();
         });
       });

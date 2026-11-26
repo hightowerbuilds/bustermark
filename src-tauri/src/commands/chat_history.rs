@@ -48,6 +48,13 @@ fn load(path: &Path) -> Result<Option<ChatHistory>, String> {
 
 fn save(path: &Path, history: &ChatHistory) -> Result<(), String> {
     validate(history)?;
+    // Legacy attachment-only chats can have blank titles. Keep load permissive
+    // so the frontend can repair them, but never accept new blank-title writes.
+    if history.chats.iter().any(|chat| chat["title"].as_str().is_none_or(|title|
+        title.chars().all(|c| c.is_whitespace() || c == '\u{feff}')
+    )) {
+        return Err("A saved chat must have a nonempty title; existing history was preserved.".into());
+    }
     // Do not overwrite damaged or future-version archives, even after a failed startup.
     load(path)?;
     let bytes = serde_json::to_vec(history).map_err(|e| e.to_string())?;
@@ -96,5 +103,40 @@ mod tests {
         }
         let mut history = example(); history.chats.push(history.chats[0].clone());
         assert!(validate(&history).is_err());
+    }
+    #[test]
+    fn refuses_new_blank_titles_without_creating_or_replacing_history() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history.json");
+        save(&path, &example()).unwrap();
+        let original = fs::read(&path).unwrap();
+        for title in ["", " \n\t", "\u{00a0}", " \u{feff} "] {
+            let mut history = example();
+            history.chats[0]["title"] = Value::String(title.into());
+            assert!(save(&path, &history).unwrap_err().contains("nonempty title"));
+            assert_eq!(fs::read(&path).unwrap(), original);
+            let new_path = dir.path().join("new/history.json");
+            assert!(save(&new_path, &history).is_err());
+            assert!(!new_path.exists());
+        }
+    }
+    #[test]
+    fn loads_legacy_blank_titles_and_allows_repaired_history_to_replace_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history.json");
+        let mut legacy = example();
+        legacy.chats[0]["title"] = Value::String(" \n".into());
+        legacy.chats[0]["entries"] = serde_json::json!([
+            {"id":"message-1","kind":"user","text":"","attachments":[{"kind":"text","name":"Notes.md"}]}
+        ]);
+        let original = serde_json::to_vec(&legacy).unwrap();
+        fs::write(&path, &original).unwrap();
+        let mut repaired = load(&path).unwrap().unwrap();
+        assert_eq!(fs::read(&path).unwrap(), original);
+        repaired.chats[0]["title"] = Value::String("Notes.md".into());
+        save(&path, &repaired).unwrap();
+        let restored = load(&path).unwrap().unwrap();
+        assert_eq!(restored.chats[0]["title"], "Notes.md");
+        assert_eq!(restored.chats[0]["entries"], legacy.chats[0]["entries"]);
     }
 }

@@ -4,6 +4,7 @@ import { createAssistantWorkspace } from "./assistant-workspace";
 import { readChatArchive, type ChatArchive, type ChatHistoryStorage } from "./chat-history";
 import { FeatureCommands, emptyArgs, objectResult } from "./feature-commands";
 import type { AssistantTransport, SessionEvent, ToolCall } from "./assistant-transport";
+import type { ChatAttachment } from "./chat-attachments";
 
 function transport() {
   let event = (_e: SessionEvent) => {}, call = (_c: ToolCall) => {};
@@ -34,6 +35,56 @@ async function harness(initial: unknown = null) {
 const done: SessionEvent = { kind: "result", isError: false };
 
 describe("saved assistant conversations", () => {
+  it.each<ChatAttachment>([
+    { id: "file", kind: "text", name: "Draft.md", text: "# My draft", bytes: 10 },
+    { id: "image", kind: "image", name: "Photo.png", mimeType: "image/png", data: "AAAA", width: 1, height: 1, bytes: 3 },
+  ])("saves and reloads an attachment-only $kind conversation", async attachment => {
+    const h = await harness();
+    const id = h.manager.state.activeId;
+    await h.manager.send(" \n ", [attachment]);
+    h.transports.get(id)!.emit({ kind: "session", sessionId: "session-attachment" });
+    h.transports.get(id)!.emit({ kind: "text", text: "I can help with this file." });
+    h.transports.get(id)!.emit(done);
+    h.manager.setDraft("Please continue");
+    await h.manager.flush();
+    expect(h.saved().chats[0].title).toBe(attachment.name);
+    expect(readChatArchive(h.saved())!.chats[0].entries).toEqual(h.saved().chats[0].entries);
+    await h.manager.dispose();
+    const restored = h.make(); await restored.ready;
+    expect(restored.state.ready).toBe(true);
+    expect(restored.state.loadError).toBe("");
+    expect(restored.state.activeId).toBe(id);
+    expect(restored.state.chats[0].title).toBe(attachment.name);
+    expect(restored.state.entries[0]).toMatchObject({ kind: "user", text: "", attachments: [{ kind: attachment.kind, name: attachment.name }] });
+    expect(restored.state.entries[1]).toMatchObject({ kind: "assistant", text: "I can help with this file." });
+    expect(restored.state.draft).toBe("Please continue");
+    await restored.send("Continue");
+    expect(h.transports.get(id)!.api.send).toHaveBeenLastCalledWith(expect.objectContaining({ resume: "session-attachment" }));
+    h.transports.get(id)!.emit(done);
+  });
+
+  it("repairs an existing blank title while preserving every conversation and manual title", async () => {
+    const h = await harness();
+    await h.manager.send("", [{ id: "file", kind: "text", name: "Legacy.md", text: "kept", bytes: 4 }]);
+    h.transports.get(h.manager.state.activeId)!.emit(done);
+    await h.manager.newChat();
+    h.manager.renameChat(h.manager.state.activeId, "My chosen title");
+    h.manager.setDraft("Keep this draft too");
+    await h.manager.flush();
+    await h.manager.dispose();
+    const legacy = structuredClone(h.saved());
+    legacy.chats[0].title = " \n\t ";
+    const recovered = await harness(legacy);
+    expect(recovered.manager.state.ready).toBe(true);
+    expect(recovered.manager.state.chats).toHaveLength(2);
+    await recovered.manager.flush();
+    expect(recovered.saved()).toEqual({ ...legacy, chats: [{ ...legacy.chats[0], title: "Legacy.md" }, legacy.chats[1]] });
+    expect(legacy.chats[0].title).toBe(" \n\t ");
+    const reopened = recovered.make(); await reopened.ready;
+    expect(reopened.state.ready).toBe(true);
+    expect(reopened.state.draft).toBe("Keep this draft too");
+  });
+
   it("starts a first chat on another CLI with that CLI's default, not the saved Claude model", async () => {
     const stored = new Map([["bustermark.assistant.model", "claude-sonnet-5"]]);
     const storage = { get: (k: string) => stored.get(k) ?? null, set: (k: string, v: string) => { stored.set(k, v); } };
