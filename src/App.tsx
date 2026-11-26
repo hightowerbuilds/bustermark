@@ -255,6 +255,12 @@ const App: Component = () => {
     onScrollChange: (id, top) => setStore("scrollPositions", id, top),
   });
 
+  // Restored/new tabs can register or replace their engine after activation.
+  const findEngine = createMemo(() => {
+    engines.revision();
+    return actions.activeEngine();
+  });
+
   // Word count for the active document, plus the selection's count when text is selected.
   const wordCount = createMemo(() => {
     // The engine map is not reactive; its revision changes when a restored note's editor registers.
@@ -380,7 +386,8 @@ const App: Component = () => {
           </div>
           <FindReplace
             visible={store.findVisible}
-            engine={actions.activeEngine()}
+            documentId={store.activeTabId}
+            engine={findEngine()}
             onClose={() => setStore("findVisible", false)}
             onMatchesChange={(m) => setStore("searchMatches", m)}
             onCurrentIdxChange={(idx) => setStore("currentSearchIdx", idx)}

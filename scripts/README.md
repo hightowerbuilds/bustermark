@@ -1,3 +1,54 @@
+# Signed Intel releases in GitHub Actions
+
+The manual `Release` workflow builds an **existing tag**, verifies that its
+version matches `package.json`, `src-tauri/tauri.conf.json` and
+`src-tauri/Cargo.toml`, and creates a **draft** containing the notarized Intel DMG
+and `SHA256SUMS.txt`. It refuses any tag that already has a release, including a
+draft. A failed asset upload can leave a partial draft; inspect that draft before
+deciding whether to remove it and rerun. Published assets are never replaced.
+
+Configure these repository Actions secrets for `hightowerbuilds/bustermark`:
+
+| Secret | Value |
+| --- | --- |
+| `APPLE_CERTIFICATE` | Base64 of an exported Developer ID Application `.p12`, including its private key |
+| `APPLE_CERTIFICATE_PASSWORD` | Nonempty password chosen for that export |
+| `APPLE_SIGNING_IDENTITY` | Developer ID Application identity name or certificate SHA-1 |
+| `APPLE_API_KEY` | App Store Connect team API key ID |
+| `APPLE_API_ISSUER` | API key issuer ID |
+| `APPLE_API_PRIVATE_KEY` | Complete `.p8` PEM contents, with real newlines |
+
+Use the API-key method that succeeded for the local v0.1.0 release. The local
+`bustermark-notary` keychain profile is not available on GitHub runners, and the
+old Apple ID/password method failed. See
+[Tauri's macOS signing guide](https://v2.tauri.app/distribute/sign/macos/) for
+exporting the certificate and obtaining the API key.
+
+Upload from files or interactive prompts; keep credentials out of source control,
+shell history, chat and command-line argument values:
+
+```sh
+openssl base64 -A -in /path/to/developer-id.p12 | gh secret set APPLE_CERTIFICATE --repo hightowerbuilds/bustermark
+gh secret set APPLE_CERTIFICATE_PASSWORD --repo hightowerbuilds/bustermark
+gh secret set APPLE_SIGNING_IDENTITY --repo hightowerbuilds/bustermark
+gh secret set APPLE_API_KEY --repo hightowerbuilds/bustermark
+gh secret set APPLE_API_ISSUER --repo hightowerbuilds/bustermark
+gh secret set APPLE_API_PRIVATE_KEY --repo hightowerbuilds/bustermark < /path/to/AuthKey.p8
+gh secret list --repo hightowerbuilds/bustermark
+```
+
+After merging the workflow, update all three versions, pass CI, and push a stable
+`vMAJOR.MINOR.PATCH` tag at the intended commit. Dispatch from `main` using that
+tag. Existing `v0.1.0` is already published and cannot be reused. The workflow
+builds on `macos-15-intel`, checks the app's architecture/signature/stapled ticket
+and Gatekeeper status, submits the DMG separately to Apple, staples and verifies
+it, and hashes the final bytes before uploading. The temporary `.p8` is removed
+even when the job fails. It is never included in release assets or caches.
+
+Review the draft and download/install its DMG before publishing it manually.
+Credential provisioning and the first signed CI run are still required to verify
+the hosted path; local workflow checks cannot establish Apple's acceptance.
+
 # Native macOS acceptance
 
 `native-macos-smoke.js` exercises real WKWebView controls and native IPC without

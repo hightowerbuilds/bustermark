@@ -1,10 +1,11 @@
-import { Component, createSignal, createEffect, on } from "solid-js";
+import { Component, batch, createMemo, createSignal, createEffect, on, onCleanup } from "solid-js";
 import type { SearchMatch } from "../lib/ipc";
 import type { EditorEngine } from "../editor/engine";
 import { createFocusTrap } from "../lib/a11y";
 
 interface FindReplaceProps {
   visible: boolean;
+  documentId: string | null;
   engine: EditorEngine | null;
   onClose: () => void;
   onMatchesChange: (matches: SearchMatch[]) => void;
@@ -26,6 +27,24 @@ const FindReplace: Component<FindReplaceProps> = (props) => {
   const [regexError, setRegexError] = createSignal<string | null>(null);
 
   const trap = createFocusTrap(() => panelRef, () => props.onClose());
+  onCleanup(() => { if (props.visible) trap.deactivate(); });
+
+  // Each set of coordinates belongs to one document, engine and revision.
+  // Reading this memo also detects pending changes inside a Solid batch, before
+  // the effect below has published new matches to the panel and editor.
+  const searchContext = createMemo(() => {
+    const engine = props.visible ? props.engine : null;
+    return {
+      visible: props.visible,
+      documentId: props.documentId,
+      engine,
+      revision: engine?.editSeq(),
+      query: query(),
+      caseSensitive: caseSensitive(),
+      regex: useRegex(),
+    };
+  });
+  let searchedContext: ReturnType<typeof searchContext> | undefined;
 
   // Focus input when opened
   createEffect(
@@ -47,9 +66,10 @@ const FindReplace: Component<FindReplaceProps> = (props) => {
     props.onCurrentIdxChange?.(idx);
   }));
 
-  function runSearch() {
-    const eng = props.engine;
-    if (!eng || !query()) {
+  function runSearch(context: ReturnType<typeof searchContext>, jumpToFirst: boolean) {
+    const eng = context.engine;
+    searchedContext = context;
+    if (!eng || !context.query) {
       setMatches([]);
       setCurrentIdx(-1);
       setRegexError(null);
@@ -58,9 +78,9 @@ const FindReplace: Component<FindReplaceProps> = (props) => {
     }
 
     // Validate regex before searching
-    if (useRegex()) {
+    if (context.regex) {
       try {
-        new RegExp(query());
+        new RegExp(context.query);
         setRegexError(null);
       } catch (e) {
         setRegexError((e as Error).message);
@@ -73,19 +93,32 @@ const FindReplace: Component<FindReplaceProps> = (props) => {
       setRegexError(null);
     }
 
-    const results = eng.findAll(query(), { caseSensitive: caseSensitive(), regex: useRegex() });
+    const results = eng.findAll(context.query, { caseSensitive: context.caseSensitive, regex: context.regex });
     setMatches(results);
     setCurrentIdx(results.length > 0 ? 0 : -1);
     props.onMatchesChange(results);
-    if (results.length > 0) {
+    if (jumpToFirst && results.length > 0) {
       props.onJumpTo(results[0].line, results[0].start_col);
     }
   }
 
-  // Search when query, case-sensitivity, or regex mode changes
-  createEffect(on([query, caseSensitive, useRegex], runSearch));
+  // Edits and tab switches refresh highlights without taking over the cursor.
+  // Only opening Find or changing the search itself jumps to the first match.
+  createEffect(on(searchContext, (context, previous) => {
+    const jumpToFirst = !previous || !previous.visible
+      || context.query !== previous.query
+      || context.caseSensitive !== previous.caseSensitive
+      || context.regex !== previous.regex;
+    runSearch(context, jumpToFirst);
+  }));
+
+  function currentSearch() {
+    const context = searchContext();
+    return context.visible && context.engine && context === searchedContext ? context : null;
+  }
 
   function jumpNext() {
+    if (!currentSearch()) return;
     const m = matches();
     if (m.length === 0) return;
     const next = (currentIdx() + 1) % m.length;
@@ -94,6 +127,7 @@ const FindReplace: Component<FindReplaceProps> = (props) => {
   }
 
   function jumpPrev() {
+    if (!currentSearch()) return;
     const m = matches();
     if (m.length === 0) return;
     const prev = (currentIdx() - 1 + m.length) % m.length;
@@ -116,7 +150,7 @@ const FindReplace: Component<FindReplaceProps> = (props) => {
   }
 
   function replaceCurrent() {
-    const eng = props.engine;
+    const eng = currentSearch()?.engine;
     if (!eng || currentIdx() < 0) return;
     const m = matches()[currentIdx()];
     if (!m) return;
@@ -124,46 +158,45 @@ const FindReplace: Component<FindReplaceProps> = (props) => {
     const line = eng.getLine(m.line);
     const replText = computeReplacement(line, m.start_col, m.end_col);
 
-    eng.deleteRange(
-      { line: m.line, col: m.start_col },
-      { line: m.line, col: m.end_col }
-    );
-    if (replText) {
-      eng.setCursor({ line: m.line, col: m.start_col });
-      eng.insert(replText);
-    }
-
-    runSearch();
+    // Publish a single refresh after delete + insert, never intermediate offsets.
+    batch(() => {
+      eng.deleteRange(
+        { line: m.line, col: m.start_col },
+        { line: m.line, col: m.end_col }
+      );
+      if (replText) {
+        eng.setCursor({ line: m.line, col: m.start_col });
+        eng.insert(replText);
+      }
+    });
   }
 
   function replaceAllMatches() {
-    const eng = props.engine;
-    if (!eng || !query()) return;
+    const eng = currentSearch()?.engine;
+    if (!eng || matches().length === 0) return;
 
-    // Wrap in undo group so all replacements are a single undo step
-    eng.beginUndoGroup();
-    try {
-      const m = [...matches()].reverse();
-      for (const match of m) {
-        const line = eng.getLine(match.line);
-        const replText = computeReplacement(line, match.start_col, match.end_col);
+    // One undo step and one reactive refresh for the complete replacement.
+    const m = [...matches()].reverse();
+    batch(() => {
+      eng.beginUndoGroup();
+      try {
+        for (const match of m) {
+          const line = eng.getLine(match.line);
+          const replText = computeReplacement(line, match.start_col, match.end_col);
 
-        eng.deleteRange(
-          { line: match.line, col: match.start_col },
-          { line: match.line, col: match.end_col }
-        );
-        if (replText) {
-          eng.setCursor({ line: match.line, col: match.start_col });
-          eng.insert(replText);
+          eng.deleteRange(
+            { line: match.line, col: match.start_col },
+            { line: match.line, col: match.end_col }
+          );
+          if (replText) {
+            eng.setCursor({ line: match.line, col: match.start_col });
+            eng.insert(replText);
+          }
         }
+      } finally {
+        eng.endUndoGroup();
       }
-    } finally {
-      eng.endUndoGroup();
-    }
-
-    setMatches([]);
-    setCurrentIdx(-1);
-    props.onMatchesChange([]);
+    });
   }
 
   function handleKeyDown(e: KeyboardEvent) {
