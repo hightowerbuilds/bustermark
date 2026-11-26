@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPrinting, registerPrintCommands, type Printer } from "./printing";
 import { printableBody } from "./print-document";
 import { FeatureCommands } from "./feature-commands";
@@ -9,6 +9,8 @@ import { createAssistant } from "./assistant";
 import type { AssistantTransport, ToolCall } from "./assistant-transport";
 
 vi.mock("./notify", () => ({ showError: vi.fn(), showSuccess: vi.fn() }));
+beforeEach(()=>{const values=new Map<string,string>();vi.stubGlobal("localStorage",{getItem:(k:string)=>values.get(k)??null,setItem:(k:string,v:string)=>values.set(k,v)});});
+afterEach(()=>vi.unstubAllGlobals());
 function fixture() {
   let text = "# Draft\n\nLive **unsaved** writing — café 👋";
   const tabs: Tab[] = [{ id: "note", name: "Draft.md", path: "/notes/Draft.md", type: "file", dirty: true },
@@ -146,4 +148,19 @@ it("lets the model request printing, waits for the writer, and cancels a later r
     await vi.waitFor(() => expect(f.printing.state.document).toBeNull());
     expect(f.submit).toHaveBeenCalledOnce();
   } finally { await model.dispose(); f.printing.dispose(); }
+});
+
+it('invalidates stale page previews, bounds ranges and submits the exact captured draft', async()=>{
+ let finish!: (value:{pageCount:number;image:string})=>void;
+ const preview=vi.fn().mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;})).mockResolvedValue({pageCount:3,image:'new'});
+ const submit=vi.fn(async(_request: import('./printing').PrintRequest)=>({status:'saved' as const,title:'Draft'}));
+ let text='captured draft';
+ const p=createPrinting({tabs:()=>[{id:'n',name:'Draft.md',path:'',type:'file',dirty:true}],text:()=>text,printers:async()=>[],preview,submit,choosePdfPath:async()=>'/tmp/test.pdf'});
+ const pending=p.request('n');await vi.waitFor(()=>expect(preview).toHaveBeenCalledTimes(1));
+ text='later edits';p.update({orientation:'landscape'});finish({pageCount:99,image:'stale'});
+ await vi.waitFor(()=>expect(p.state.preview?.image).toBe('new'));
+ expect(preview.mock.calls[1][0].html).toContain('captured draft');expect(preview.mock.calls[1][0].html).not.toContain('later edits');
+ p.update({pages:'range',firstPage:2,lastPage:4});await p.confirm();expect(p.state.error).toContain('3 pages');expect(submit).not.toHaveBeenCalled();
+ p.update({lastPage:3});await p.confirm();await pending;
+ expect(submit.mock.calls[0][0]).toMatchObject({previewId:preview.mock.calls[1][0].jobId,options:{orientation:'landscape',firstPage:2,lastPage:3}});
 });

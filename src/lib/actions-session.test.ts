@@ -20,3 +20,13 @@ describe("session recovery save gate", () => {
     expect(persistSession).toHaveBeenCalledOnce();
   });
 });
+it("keeps backup failures visible until a successful retry", async () => {
+  const report = vi.fn();
+  const actions = createSessionActions({tabs: [], fileTexts: {}, scrollPositions: {}} as unknown as BusterStoreState, {map: new Map()} as EngineMap, report);
+  actions.finishSessionRestore();
+  vi.mocked(persistSession).mockRejectedValueOnce(new Error("disk full"));
+  await actions.saveSessionNow();
+  expect(report).toHaveBeenLastCalledWith(expect.stringContaining("disk full"));
+  await actions.saveSessionNow(true);
+  expect(report).toHaveBeenLastCalledWith(null);
+});

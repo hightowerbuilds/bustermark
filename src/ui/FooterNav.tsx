@@ -17,6 +17,7 @@ export default function FooterNav() {
   return <nav class="footer-nav" aria-label="Workspace navigation">
     <button data-new-tab="note" title="Create a new Markdown note tab" onClick={newNote}>New Note</button>
     <button classList={{ active: activeType() === "settings" }} onClick={actions.createSettingsTab}>Settings</button>
+    <button onClick={()=>window.dispatchEvent(new Event("buster-help"))}>Help</button>
     <Show when={store.notesStorageWarning} fallback={
       <span class="footer-storage" title={store.notesDesktopLink ?? store.notesRoot ?? undefined}>
         {store.notesDesktopLink ? `Desktop / ${store.notesDesktopLink.split(/[\\/]/).pop()}` : ""}

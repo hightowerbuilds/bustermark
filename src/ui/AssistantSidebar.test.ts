@@ -20,7 +20,7 @@ it("creates and switches saved chats, keeps drafts, searches history and confirm
     transport: () => ({ status: async () => ({ installed: true, loggedIn: true, authMethod: "claude.ai", version: "1", subscription: "max", detail: null }),
       send: async () => {}, reset: async () => {}, interrupt: async () => {}, toolResult: async () => {}, subscribe: async () => () => {} }) });
   await assistant.ready;
-  context.current = { assistant, store: { tabs: [] }, backgrounds: { byId: () => undefined } };
+  context.current = { assistant, store: { tabs: [], settings: { keybindings: {} } }, backgrounds: { byId: () => undefined } };
   const root = document.createElement("div"); document.body.append(root);
   dispose = render(() => createComponent(AssistantSidebar, { onClose: vi.fn() }), root);
   const first = assistant.state.activeId;
@@ -56,7 +56,7 @@ it("lists OpenCode's models in the Model menu, grouped by whether they see image
     transport: () => ({ status: async () => ({ installed: true, loggedIn: true, authMethod: null, version: null, subscription: null, detail: null }),
       send: async () => {}, reset: async () => {}, interrupt: async () => {}, toolResult: async () => {}, subscribe: async () => () => {} }) });
   await assistant.ready;
-  context.current = { assistant, store: { tabs: [] }, backgrounds: { byId: () => undefined } };
+  context.current = { assistant, store: { tabs: [], settings: { keybindings: {} } }, backgrounds: { byId: () => undefined } };
   const root = document.createElement("div"); document.body.append(root);
   dispose = render(() => createComponent(AssistantSidebar, { onClose: vi.fn() }), root);
   const select = root.querySelector<HTMLSelectElement>('select[aria-label="Model"]')!;

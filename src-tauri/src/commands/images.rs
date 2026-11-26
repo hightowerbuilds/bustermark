@@ -147,7 +147,7 @@ pub fn image_read(path: String, state: tauri::State<WorkspaceState>) -> Result<F
     readable(&path, &state)?;
     let size = std::fs::metadata(&path).map_err(|_| "That image file was not found.".to_string())?.len();
     if size as usize > MAX_IMAGE_BYTES { return Err("The image is larger than 8 MB.".into()); }
-    let bytes = std::fs::read(&path).map_err(|_| "That image file could not be read.".to_string())?;
+    let bytes = crate::file_tools::read_limited(std::path::Path::new(&path), MAX_IMAGE_BYTES)?;
     encoded(bytes, path)
 }
 
@@ -194,7 +194,7 @@ pub fn chat_attachment_read(path: String) -> Result<ChatAttachment, String> {
     let meta = std::fs::metadata(&path).map_err(|_| format!("{name} was not found."))?;
     if meta.is_dir() { return Err(format!("{name} is a folder; attach files instead.")); }
     if meta.len() as usize > MAX_ATTACHED_IMAGE_BYTES { return Err(format!("{name} is larger than 20 MB.")); }
-    let bytes = std::fs::read(&path).map_err(|_| format!("{name} could not be read."))?;
+    let bytes = crate::file_tools::read_limited(&path, MAX_ATTACHED_IMAGE_BYTES).map_err(|e| format!("{name}: {e}"))?;
     classify_attachment(name, bytes)
 }
 

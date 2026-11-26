@@ -1,3 +1,4 @@
+import type { WorkspaceSearchResponse } from "./ipc";
 import type { EditorEngine } from "../editor/engine";
 import { elementNoteNames } from "./element-note-names";
 import { CommandFailure, objectResult, type CommandSchema, type FeatureCommands } from "./feature-commands";
@@ -9,7 +10,7 @@ export interface NoteCommandDeps {
   tabs: () => readonly Tab[];
   engine: (tabId: string) => EditorEngine | undefined;
   listFiles: (root: string) => Promise<Array<{ relative_path: string; name: string }>>;
-  searchFiles: (root: string, query: string) => Promise<Array<{ relative_path: string; line_number: number; line_content: string }>>;
+  searchFiles: (root: string, query: string) => Promise<WorkspaceSearchResponse | Array<{ relative_path: string; line_number: number; line_content: string }>>;
   readFile: (path: string) => Promise<{ content: string }>;
   createFile: (path: string) => Promise<void>;
   writeFile: (path: string, content: string) => Promise<void>;
@@ -94,8 +95,10 @@ export function registerNoteCommands(commands: FeatureCommands, deps: NoteComman
       for (const tab of liveTabs) {
         deps.engine(tab.id)!.getText().split("\n").forEach((text, i) => { if (text.toLowerCase().includes(needle)) push(relative(tab.path), i + 1, text); });
       }
-      for (const hit of await deps.searchFiles(root(), query)) {
-        if (isNote(hit.relative_path) && !live.has(hit.relative_path)) push(hit.relative_path, hit.line_number, hit.line_content);
+      const response = await deps.searchFiles(root(), query);
+      const diskHits = Array.isArray(response) ? response : response.results;
+      for (const hit of diskHits) {
+        if (isNote(hit.relative_path) && !live.has(hit.relative_path)) push(hit.relative_path, hit.line_number + (Array.isArray(response) ? 0 : 1), hit.line_content);
       }
       let remaining = MAX_SEARCH_MATCHES;
       const notes = [...results.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([path, matches]) => {
@@ -103,7 +106,7 @@ export function registerNoteCommands(commands: FeatureCommands, deps: NoteComman
         remaining -= kept.length;
         return { path, tabId: openTab(notePath(root(), path))?.id ?? null, matches: kept, totalMatches: matches.length };
       }).filter(note => note.matches.length);
-      return { query, notes, truncated: remaining < 0 || [...results.values()].reduce((n, m) => n + m.length, 0) > MAX_SEARCH_MATCHES };
+      return { query, notes, scope: "Notes folder, including unsaved open Notes", skippedFiles: Array.isArray(response) ? 0 : response.skipped_files, limit: MAX_SEARCH_MATCHES, more: "Narrow your phrase or use the scoped search palette to show more results.", truncated: (!Array.isArray(response) && response.truncated) || remaining < 0 || [...results.values()].reduce((n, m) => n + m.length, 0) > MAX_SEARCH_MATCHES };
     }, { example: 'notes search {"query":"microscopic firework"}' });
 
   add("note read", "Read a note by its Notes-relative path, open or closed. For an open note this is the live text with its tab ID and revision (use those with document edit); for a closed note it is the saved file.",

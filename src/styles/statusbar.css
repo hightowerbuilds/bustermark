@@ -3,20 +3,20 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
-  height: 24px;
+  height: calc(24px * var(--ui-scale, 1));
   background: var(--accent);
-  padding: 0 12px;
+  padding: 0 calc(12px * var(--ui-scale, 1));
   flex-shrink: 0;
 }
 
 .status-left, .status-right {
   display: flex;
-  gap: 16px;
+  gap: calc(16px * var(--ui-scale, 1));
   align-items: center;
 }
 
 .status-item {
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-scale, 1));
   color: var(--bg-crust);
   font-weight: normal;
 }
@@ -40,16 +40,16 @@
 /* Sync button */
 .status-sync-btn {
   font-family: var(--font-ui);
-  font-size: 11px;
+  font-size: calc(11px * var(--ui-scale, 1));
   font-weight: normal;
   color: var(--bg-crust);
   background: transparent;
-  border: 1px solid var(--bg-crust);
-  border-radius: 3px;
-  padding: 0 6px;
-  height: 18px;
+  border: calc(1px * var(--ui-scale, 1)) solid var(--bg-crust);
+  border-radius: calc(3px * var(--ui-scale, 1));
+  padding: 0 calc(6px * var(--ui-scale, 1));
+  height: calc(18px * var(--ui-scale, 1));
   cursor: pointer;
-  line-height: 16px;
+  line-height: calc(16px * var(--ui-scale, 1));
 }
 .status-sync-btn:hover {
   background: rgba(0, 0, 0, 0.15);
@@ -63,7 +63,7 @@
 /* Diagnostic counts */
 .status-diagnostics {
   display: flex;
-  gap: 8px;
+  gap: calc(8px * var(--ui-scale, 1));
 }
 .status-errors {
   color: var(--bg-crust);

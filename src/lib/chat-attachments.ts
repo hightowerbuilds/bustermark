@@ -16,6 +16,7 @@ export type ReadAttachment =
   | { kind: "text"; name: string; text: string; bytes: number };
 
 export const MAX_ATTACHMENTS = 8;
+export const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 export const MAX_TEXT_TOTAL = 512 * 1024;
 const SENDABLE = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
@@ -33,22 +34,33 @@ const newId = () => crypto.randomUUID();
 
 /** A read file as an attachment: images are shrunk (and HEIC re-encoded) before they are kept. */
 export async function prepareAttachment(file: ReadAttachment, deps: AttachmentDeps): Promise<ChatAttachment> {
+  if (file.bytes > (file.kind === "text" ? 256 * 1024 : MAX_IMAGE_BYTES)) throw new Error(`${file.name} is too large to attach.`);
   if (file.kind === "text") return { id: newId(), ...file };
   const shrunk = await deps.shrink({ mimeType: file.mimeType, data: file.data, bytes: file.bytes, source: file.name });
   return { id: newId(), kind: "image", name: file.name, mimeType: shrunk.mimeType, data: shrunk.data, width: shrunk.width, height: shrunk.height, bytes: file.bytes };
 }
 
 /** Read and prepare dropped or picked paths; each failure becomes a message instead of stopping the rest. */
-export async function readAttachments(paths: string[], deps: AttachmentDeps = nativeAttachmentDeps): Promise<{ attachments: ChatAttachment[]; errors: string[] }> {
-  const results = await Promise.allSettled(paths.map(async path => prepareAttachment(await deps.read(path), deps)));
-  return {
-    attachments: results.flatMap(r => r.status === "fulfilled" ? [r.value] : []),
-    errors: results.flatMap(r => r.status === "rejected" ? [r.reason instanceof Error ? r.reason.message : String(r.reason)] : []),
-  };
+export async function readAttachments(paths: string[], deps: AttachmentDeps = nativeAttachmentDeps,
+  options: {remaining?: number; cancelled?: () => boolean} = {}): Promise<{ attachments: ChatAttachment[]; errors: string[] }> {
+  const limit = Math.max(0, Math.min(MAX_ATTACHMENTS, options.remaining ?? MAX_ATTACHMENTS));
+  const attachments: ChatAttachment[] = [], errors: string[] = [];
+  if (paths.length > limit) errors.push(`Only ${limit} more attachments fit; ${paths.length - limit} files were not read.`);
+  // Sequential intake bounds decoding memory and lets a conversation switch cancel queued work.
+  for (const path of paths.slice(0, limit)) {
+    if (options.cancelled?.()) break;
+    try {
+      const read = await deps.read(path);
+      if (options.cancelled?.()) break;
+      attachments.push(await prepareAttachment(read, deps));
+    } catch (error) { errors.push(error instanceof Error ? error.message : String(error)); }
+  }
+  return {attachments, errors};
 }
 
 /** Base64 of a pasted image, for the same path as a dropped one. */
 export async function readPastedImage(file: Blob, name: string): Promise<ReadAttachment> {
+  if (file.size > MAX_IMAGE_BYTES) throw new Error(`${name} exceeds the 20 MB image limit.`);
   const bytes = new Uint8Array(await file.arrayBuffer());
   let binary = "";
   for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));

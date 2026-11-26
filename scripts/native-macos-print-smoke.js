@@ -42,9 +42,11 @@ void (async () => {
   const readyDialog = async () => {
     await wait(() => dialog() && !dialog().querySelector('fieldset').disabled, 'print options ready');
     select('Print destination', 'pdf');
+    await wait(() => !dialog().querySelector('button[type="submit"]').disabled, 'native page preview ready');
   };
   const save = async name => {
     outputName = name;
+    await wait(() => !dialog().querySelector('button[type="submit"]').disabled, "updated preview ready");
     dialog().querySelector('button[type="submit"]').click();
     await wait(() => !dialog(), `${name} saved`);
     const file = await ipc('read_binary_file', { path: `${notes.root}/${name}.pdf` });
@@ -91,6 +93,9 @@ void (async () => {
     select('Pages', 'range'); input('First page', 2); input('Last page', 1);
     dialog().querySelector('button[type="submit"]').click();
     assert(!!dialog().querySelector('[role="alert"]') && jobs.length === 1, 'Invalid range stays in the styled dialog');
+    input('Last page', 9999);
+    dialog().querySelector('button[type="submit"]').click();
+    assert(!!dialog().querySelector('[role="alert"]') && jobs.length === 1, 'Range beyond preview count is rejected');
     input('Last page', 2); await save('portrait-page-two');
     assert(document.querySelector('.tab-content.is-active .block-prose') === editor && editor.textContent === draft, 'Printing retains the same editor and draft');
     const bumper = document.querySelector('.assistant-bumper');

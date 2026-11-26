@@ -11,7 +11,7 @@ import type { Tab } from "./tab-types";
 vi.mock("./focus-service", () => ({ focusTabPanel: vi.fn(), focusNewNote: vi.fn() }));
 vi.mock("./notify", () => ({ showError: vi.fn(), showInfo: vi.fn() }));
 vi.mock("../ui/SidebarTree", () => ({ setRefreshDir: vi.fn() }));
-vi.mock("./ipc", () => ({
+vi.mock("./ipc", () => ({ resolveFilePath: vi.fn(async (path: string) => path),
   createFile: vi.fn(async () => {}), watchFile: vi.fn(async () => {}),
   unwatchFile: vi.fn(async () => {}),
 }));

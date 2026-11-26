@@ -1,4 +1,6 @@
-import { type Component, type JSX, For, Show, onCleanup } from "solid-js";
+import { type Component, type JSX, For, Show, createSignal, onMount, onCleanup } from "solid-js";
+import { createPointerDrag } from "../lib/pointer-drag";
+import { uiScale } from "../lib/ui-scale";
 import { useBuster } from "../lib/buster-context";
 import { splitSide } from "../lib/split-view";
 import type { Tab } from "../lib/tab-types";
@@ -11,58 +13,41 @@ interface PanelLayoutProps { renderPanel: (tab: Tab, active: boolean) => JSX.Ele
 const PanelLayout: Component<PanelLayoutProps> = props => {
   const { store, actions, backgrounds } = useBuster();
   let viewport!: HTMLDivElement;
-  let stopResize: (() => void) | undefined;
-  onCleanup(() => stopResize?.());
-  const visibleTab = (id: string) => store.splitView
+  const drag = createPointerDrag();
+  const [width, setWidth] = createSignal(0);
+  onMount(() => {const observer=new ResizeObserver(entries=>setWidth(entries[0]?.contentRect.width ?? 0));observer.observe(viewport);onCleanup(()=>observer.disconnect());});
+  const compactSplit=()=>!!store.splitView && width()>0 && width()<640*uiScale();
+  const ratio=()=> {const minimum=Math.min(.5,320*uiScale()/Math.max(1,width()));return Math.max(minimum,Math.min(1-minimum,store.splitView?.ratio ?? .5));};
+  const visibleTab = (id: string) => store.splitView && !compactSplit()
     ? !!splitSide(store.splitView, id) : store.activeTabId === id;
   const activeNote = () => store.tabs.find(tab => tab.id === store.activeTabId)?.type === "file";
   const showBackground = () => !!backgrounds.selected() && store.tabs.some(tab => visibleTab(tab.id) && tab.type === "file");
   function startResize(event: PointerEvent) {
     if (event.button !== 0) return;
     event.preventDefault();
-    stopResize?.();
     const bounds = viewport.getBoundingClientRect();
     if (!bounds.width) return;
-    const pointerId = event.pointerId;
-    const cursor = document.body.style.cursor, userSelect = document.body.style.userSelect;
-    document.body.style.cursor = "col-resize";
-    document.body.style.userSelect = "none";
-    const move = (e: PointerEvent) => {
-      if (e.pointerId === pointerId) actions.setSplitRatio((e.clientX - bounds.left) / bounds.width);
-    };
-    const end = (e: PointerEvent) => { if (e.pointerId === pointerId) stopResize?.(); };
-    stopResize = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", end);
-      window.removeEventListener("pointercancel", end);
-      window.removeEventListener("blur", stopResize!);
-      document.body.style.cursor = cursor;
-      document.body.style.userSelect = userSelect;
-      stopResize = undefined;
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", end);
-    window.addEventListener("pointercancel", end);
-    window.addEventListener("blur", stopResize);
+    drag(event, e => actions.setSplitRatio((e.clientX - bounds.left) / bounds.width));
   }
   return <div class="writing-workspace" classList={{ "has-shader-background": showBackground() }}>
     <Show when={activeNote()}>
       <WritingToolbar />
     </Show>
+    <Show when={compactSplit()}><nav class="compact-split-nav" aria-label="Split panes"><span>One pane at this window size</span><For each={[store.splitView!.leftTabId,store.splitView!.rightTabId]}>{id=><button aria-pressed={store.activeTabId===id} onClick={()=>actions.switchToTab(id)}>{store.tabs.find(t=>t.id===id)?.name}</button>}</For></nav></Show>
     <div class="tab-viewport" ref={viewport} classList={{ "is-split": !!store.splitView }}>
       <Show when={showBackground()}><ShaderBackground /></Show>
       <Show when={store.tabs.length === 0}><WelcomeScreen /></Show>
       <For each={store.tabs.map(tab => tab.id)}>{tabId => {
         const tab = () => store.tabs.find(tab => tab.id === tabId)!;
         const active = () => store.activeTabId === tabId;
-        const side = () => store.splitView ? splitSide(store.splitView, tabId) : null;
+        const side = () => store.splitView && !compactSplit() ? splitSide(store.splitView, tabId) : null;
         const otherTabId = () => side() === "left" ? store.splitView?.rightTabId : store.splitView?.leftTabId;
         return <div class="tab-content" classList={{ "is-active": active(), "is-split-pane": !!side() }}
           id={`content-${tabId}`} role="tabpanel" aria-labelledby={`tab-${tabId}`}
           data-pane={side() ?? undefined}
           style={{ display: visibleTab(tabId) ? undefined : "none",
-            left: side() === "right" ? `${store.splitView!.ratio * 100}%` : "0",
-            right: side() === "left" ? `${(1 - store.splitView!.ratio) * 100}%` : "0" }}
+            left: side() === "right" ? `${ratio() * 100}%` : "0",
+            right: side() === "left" ? `${(1 - ratio()) * 100}%` : "0" }}
           aria-hidden={!visibleTab(tabId)}
           onPointerDown={() => { if (!active()) actions.switchToTab(tabId, { focus: false }); }}
           onFocusIn={() => { if (!active()) actions.switchToTab(tabId, { focus: false }); }}>
@@ -81,11 +66,11 @@ const PanelLayout: Component<PanelLayoutProps> = props => {
           {props.renderPanel(tab(), active())}
         </div>;
       }}</For>
-      <Show when={store.splitView}>
+      <Show when={store.splitView && !compactSplit()}>
         <div class="split-view-divider" role="separator" tabindex="0" aria-label="Resize panes"
           aria-orientation="vertical" aria-valuemin={25} aria-valuemax={75}
-          aria-valuenow={Math.round((store.splitView?.ratio ?? 0.5) * 100)}
-          style={{ left: `${(store.splitView?.ratio ?? 0.5) * 100}%` }}
+          aria-valuenow={Math.round(ratio() * 100)}
+          style={{ left: `${ratio() * 100}%` }}
           onPointerDown={startResize} onDblClick={() => actions.setSplitRatio(0.5)}
           onKeyDown={event => {
             const delta = event.shiftKey ? 0.1 : 0.02;

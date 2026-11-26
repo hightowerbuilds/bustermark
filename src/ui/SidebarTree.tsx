@@ -1,5 +1,7 @@
+import { createPointerDrag, clampMenu } from "../lib/pointer-drag";
+import { uiScale } from "../lib/ui-scale";
 import { showError } from "../lib/notify";
-import { Component, createSignal, createEffect, on, For, Show } from "solid-js";
+import { Component, createSignal, createEffect, onCleanup, on, For, Show } from "solid-js";
 import type { DirEntry } from "../lib/ipc";
 import { listDirectory, moveEntry, createFile, createDirectory, renameEntry, deleteEntry } from "../lib/ipc";
 import { createFocusTrap } from "../lib/a11y";
@@ -34,21 +36,6 @@ const [deleteConfirm, setDeleteConfirm] = createSignal<{ path: string; name: str
 
 function dismissCtxMenu() { setCtxMenu(null); }
 
-// Listen for mousedown outside to dismiss (mousedown instead of click so it fires
-// before focus changes, and we skip the right-click that opened the menu).
-if (typeof document !== "undefined") {
-  let skipNextMousedown = false;
-  document.addEventListener("contextmenu", () => { skipNextMousedown = true; });
-  document.addEventListener("mousedown", (e) => {
-    if (skipNextMousedown) { skipNextMousedown = false; return; }
-    if (!ctxMenu()) return;
-    // Don't dismiss if clicking inside the context menu itself
-    const target = e.target as HTMLElement;
-    if (target.closest?.(".ctx-menu")) return;
-    dismissCtxMenu();
-  });
-}
-
 // ── TreeItem component ──────────────────────────────────────────
 
 export const TreeItem: Component<{
@@ -60,10 +47,17 @@ export const TreeItem: Component<{
   creatingChild?: { type: "file" | "folder" } | null;
   onCreatingChildDone?: () => void;
 }> = (props) => {
+  let row!: HTMLDivElement;
+  const endRename=()=>{setRenaming(false);queueMicrotask(()=>row?.isConnected&&row.focus());};
+  const [operationError, setOperationError] = createSignal("");
+  const [busy, setBusy] = createSignal(false);
+  let readGeneration = 0, disposed = false;
+  onCleanup(() => { disposed = true; readGeneration++; });
   const [children, setChildren] = createSignal<TreeNode[]>([]);
   const [expanded, setExpanded] = createSignal(false);
   const [loaded, setLoaded] = createSignal(false);
   const [dropTarget, setDropTarget] = createSignal(false);
+  createEffect(() => { if (!isDragging()) setDropTarget(false); });
   const [renaming, setRenaming] = createSignal(false);
   const [renameValue, setRenameValue] = createSignal("");
 
@@ -83,8 +77,12 @@ export const TreeItem: Component<{
   }
 
   async function loadChildren() {
+    const ticket = ++readGeneration;
+    const path = props.node.path;
     try {
       const entries = await listDirectory(props.node.path);
+      if (disposed || ticket !== readGeneration || props.node.path !== path) return;
+      setOperationError("");
       const prev = children();
       const prevMap = new Map(prev.map((o) => [o.path, o]));
       setChildren(entries.map((e) =>
@@ -92,7 +90,7 @@ export const TreeItem: Component<{
       ));
       setLoaded(true);
     } catch (err) {
-      console.error("Failed to list directory:", err);
+      if (!disposed && ticket === readGeneration) setOperationError(`Could not read folder: ${String(err)}`);
     }
   }
 
@@ -116,25 +114,27 @@ export const TreeItem: Component<{
   }
 
   async function commitRename() {
-    if (!renaming()) return;
+    if (!renaming() || busy()) return;
     const newName = renameValue().trim();
-    setRenaming(false);
-    if (!newName || newName === props.node.name) return;
+    if (!newName || newName === props.node.name) { endRename(); return; }
+    setBusy(true); setOperationError("");
     try {
       await renameEntry(props.node.path, newName);
+      setRenaming(false);
       if (props.node.parentPath) setRefreshDir(props.node.parentPath);
     } catch (err) {
-      console.error("Rename failed:", err);
-    }
+      setOperationError(`Rename failed: ${String(err)}`);
+    } finally { setBusy(false); }
   }
 
   async function commitCreate(name: string, type: "file" | "folder") {
     const trimmed = name.trim();
-    props.onCreatingChildDone?.();
+    if (busy()) return;
     if (!trimmed) return;
     if (trimmed === "." || trimmed === ".." || /[/\\\0]/.test(trimmed)) { showError("Enter a name without path separators"); return; }
     const fileName = type === "file" && !trimmed.includes(".") ? `${trimmed}.md` : trimmed;
     const fullPath = join(props.node.path, fileName);
+    setBusy(true); setOperationError("");
     try {
       if (type === "file") {
         await createFile(fullPath);
@@ -142,11 +142,12 @@ export const TreeItem: Component<{
       } else {
         await createDirectory(fullPath);
       }
+      props.onCreatingChildDone?.();
       await loadChildren();
       setExpanded(true);
     } catch (err) {
-      showError(`Could not create the ${type}: ${String(err)}`);
-    }
+      setOperationError(`Could not create the ${type}: ${String(err)}`);
+    } finally { setBusy(false); }
   }
 
   function handleClick() {
@@ -155,6 +156,7 @@ export const TreeItem: Component<{
     toggle();
   }
 
+  const beginDrag = createPointerDrag();
   function handlePointerDown(e: PointerEvent) {
     if (renaming()) return;
     e.stopPropagation();
@@ -190,13 +192,10 @@ export const TreeItem: Component<{
     };
 
     const onUp = () => {
-      document.removeEventListener("pointermove", onMove);
-      document.removeEventListener("pointerup", onUp);
-      document.body.style.userSelect = "";
-      document.body.style.cursor = "";
 
       const ghost = document.getElementById("sidebar-drag-ghost");
-      if (ghost) ghost.style.display = "none";
+      ghost?.remove();
+      setDropTarget(false);
 
       const wasDragging = dragActive;
       dragActive = false;
@@ -208,8 +207,7 @@ export const TreeItem: Component<{
       }
     };
 
-    document.addEventListener("pointermove", onMove);
-    document.addEventListener("pointerup", onUp);
+    beginDrag(e, onMove, onUp, "default");
   }
 
   function handlePointerEnter() {
@@ -233,32 +231,38 @@ export const TreeItem: Component<{
         refreshChildren();
         if (sourceParent) setRefreshDir(sourceParent);
       } catch (err) {
-        console.error("Move failed:", err);
+        setOperationError(`Move failed: ${String(err)}`);
       }
     }
     setDropTarget(false);
   }
 
+  function showMenu(x:number,y:number) {
+    const root=props.workspaceRoot || "";
+    setCtxMenu({x,y,path:props.node.path,relativePath:root?relativeTo(root,props.node.path):props.node.path,name:props.node.name,isDir:props.node.is_dir,parentPath:props.node.parentPath,onRename:startRename,onDeleted:()=>{if(props.node.parentPath)setRefreshDir(props.node.parentPath);}});
+  }
   function handleTreeKeyDown(e: KeyboardEvent) {
     if (renaming()) return;
-    if (e.key === "Enter" || e.key === " ") {
-      e.preventDefault();
-      toggle();
-    } else if (e.key === "ArrowRight" && props.node.is_dir) {
-      e.preventDefault();
-      if (!expanded()) toggle();
-    } else if (e.key === "ArrowLeft" && props.node.is_dir) {
-      e.preventDefault();
-      if (expanded()) setExpanded(false);
-    }
+    e.stopPropagation();
+    const el=e.currentTarget as HTMLElement, tree=el.closest('[role="tree"]');
+    const items=Array.from(tree?.querySelectorAll<HTMLElement>('[role="treeitem"]') ?? []), index=items.indexOf(el);
+    const focus=(at:number)=>items[Math.max(0,Math.min(items.length-1,at))]?.focus();
+    if (["ArrowDown","ArrowUp","Home","End"].includes(e.key)) {e.preventDefault();focus(e.key==="Home"?0:e.key==="End"?items.length-1:index+(e.key==="ArrowDown"?1:-1));}
+    else if(e.key==="F2"){e.preventDefault();startRename();}
+    else if(e.key==="ContextMenu" || (e.shiftKey&&e.key==="F10")){e.preventDefault();const r=el.getBoundingClientRect();showMenu(r.left,r.bottom);}
+    else if(e.key==="Enter" || e.key===" "){e.preventDefault();void toggle();}
+    else if(e.key==="ArrowRight" && props.node.is_dir){e.preventDefault();if(!expanded())void toggle();else focus(index+1);}
+    else if(e.key==="ArrowLeft"){e.preventDefault();if(props.node.is_dir&&expanded())setExpanded(false);else {const parent=items.slice(0,index).reverse().find(item=>Number(item.getAttribute("aria-level"))<props.depth+1);parent?.focus();}}
   }
 
   return (
-    <div role="treeitem" aria-expanded={props.node.is_dir ? expanded() : undefined} aria-label={props.node.name} aria-level={props.depth + 1}>
+    <div>
       <div
         class={`tree-item ${!props.node.is_dir ? "tree-file" : "tree-dir"} ${dropTarget() ? "tree-drop-target" : ""}`}
-        style={{ "padding-left": `${props.depth * 16 + 8}px` }}
-        tabIndex={0}
+        style={{ "padding-left": `${(props.depth * 16 + 8) * uiScale()}px` }}
+        ref={row} role="treeitem" aria-expanded={props.node.is_dir ? expanded() : undefined} aria-label={props.node.name} aria-level={props.depth + 1}
+        tabIndex={-1}
+        onFocus={e => { const tree=e.currentTarget.closest('[role="tree"]'); if(tree){tree.setAttribute("tabindex","-1");tree.querySelectorAll<HTMLElement>('[role="treeitem"]').forEach(item=>item.tabIndex=item===e.currentTarget?0:-1);} }}
         onClick={handleClick}
         onKeyDown={handleTreeKeyDown}
         onPointerDown={handlePointerDown}
@@ -267,9 +271,7 @@ export const TreeItem: Component<{
         onPointerUp={handlePointerUp}
         onContextMenu={(e) => {
           e.preventDefault();
-          const root = props.workspaceRoot || "";
-          const rel = root ? relativeTo(root, props.node.path) : props.node.path;
-          setCtxMenu({ x: e.clientX, y: e.clientY, path: props.node.path, relativePath: rel, name: props.node.name, isDir: props.node.is_dir, parentPath: props.node.parentPath, onRename: startRename, onDeleted: () => { if (props.node.parentPath) setRefreshDir(props.node.parentPath); } });
+          showMenu(e.clientX,e.clientY);
         }}
       >
         <span class="file-icon">
@@ -277,12 +279,12 @@ export const TreeItem: Component<{
         </span>
         <Show when={renaming()} fallback={renderNodeLabel()}>
           <input
-            class="tree-rename-input"
+            class="tree-rename-input" disabled={busy()} aria-label={`Rename ${props.node.name}`}
             value={renameValue()}
             onInput={(e) => setRenameValue(e.currentTarget.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter") commitRename();
-              if (e.key === "Escape") setRenaming(false);
+              if (e.key === "Escape") { e.preventDefault(); endRename(); }
               e.stopPropagation();
             }}
             onBlur={commitRename}
@@ -291,6 +293,7 @@ export const TreeItem: Component<{
           />
         </Show>
       </div>
+      <Show when={operationError()}><div class="sidebar-error" role="alert">{operationError()} <button onClick={() => void loadChildren()}>Refresh</button></div></Show>
       <Show when={expanded()}>
         <div role="group">
           <Show when={props.creatingChild}>
@@ -300,7 +303,7 @@ export const TreeItem: Component<{
             >
               <span class="file-icon">{props.creatingChild!.type === "folder" ? ">" : "#"}</span>
               <input
-                class="tree-rename-input"
+                class="tree-rename-input" disabled={busy()}
                 placeholder={props.creatingChild!.type === "folder" ? "folder name" : "file name"}
                 onKeyDown={(e) => {
                   const creating = props.creatingChild;
@@ -337,17 +340,26 @@ export const TreeItem: Component<{
 // ── Context menu + Delete modal ────────────────────────────────
 
 export const SidebarContextMenu: Component = () => {
+  const outside=(e:MouseEvent)=>{if(!(e.target as Element)?.closest(".ctx-menu"))dismissCtxMenu();};
+  document.addEventListener("mousedown",outside);
+  onCleanup(()=>{document.removeEventListener("mousedown",outside);setCtxMenu(null);setDeleteConfirm(null);});
+  const [deleteError, setDeleteError] = createSignal("");
+  const [deleting, setDeleting] = createSignal(false);
+  const [lastTrashed, setLastTrashed] = createSignal<string | null>(null);
   let ctxMenuRef: HTMLDivElement | undefined;
   let deleteModalRef: HTMLDivElement | undefined;
 
   const ctxTrap = createFocusTrap(() => ctxMenuRef, () => setCtxMenu(null));
-  const deleteTrap = createFocusTrap(() => deleteModalRef, () => setDeleteConfirm(null));
+  const deleteTrap = createFocusTrap(() => deleteModalRef, () => {if(!deleting())setDeleteConfirm(null);});
 
-  createEffect(on(ctxMenu, (m) => { if (m) ctxTrap.activate(); else ctxTrap.deactivate(); }));
-  createEffect(on(deleteConfirm, (d) => { if (d) deleteTrap.activate(); else deleteTrap.deactivate(); }));
+  const positionMenu=()=>{const m=ctxMenu();if(!m||!ctxMenuRef)return;const rect=ctxMenuRef.getBoundingClientRect(),p=clampMenu(m.x,m.y,rect.width,rect.height);ctxMenuRef.style.left=`${p.left}px`;ctxMenuRef.style.top=`${p.top}px`;};
+  window.addEventListener("resize",positionMenu);onCleanup(()=>window.removeEventListener("resize",positionMenu));
+  createEffect(on(ctxMenu, (m) => { if (m) {ctxTrap.activate();requestAnimationFrame(positionMenu);} else ctxTrap.deactivate(); }));
+  createEffect(on(deleteConfirm, (d) => { if (d) { setDeleteError(""); deleteTrap.activate(); } else deleteTrap.deactivate(); }));
 
   return (
     <>
+      <Show when={lastTrashed()}><div class="sidebar-error" role="status">Moved to Trash. Open drafts remain available. <button onClick={async () => { const {revealItemInDir} = await import("@tauri-apps/plugin-opener"); try { await revealItemInDir(lastTrashed()!); } catch (error) { showError(String(error)); } }}>Show in Trash</button></div></Show>
       <Show when={ctxMenu()}>
         {(() => {
           const menu = ctxMenu()!;
@@ -355,11 +367,12 @@ export const SidebarContextMenu: Component = () => {
             <div
               ref={ctxMenuRef}
               class="ctx-menu"
-              role="menu"
+              role="menu" aria-label="File actions"
+              onKeyDown={e=>{const buttons=Array.from(ctxMenuRef?.querySelectorAll<HTMLButtonElement>("button")??[]);if(["ArrowDown","ArrowUp","Home","End"].includes(e.key)){e.preventDefault();const i=buttons.indexOf(document.activeElement as HTMLButtonElement);buttons[e.key==="Home"?0:e.key==="End"?buttons.length-1:(i+(e.key==="ArrowDown"?1:buttons.length-1))%buttons.length]?.focus();}}}
               style={{ left: `${menu.x}px`, top: `${menu.y}px` }}
             >
               <button
-                class="ctx-menu-item"
+                role="menuitem" class="ctx-menu-item"
                 onClick={() => {
                   navigator.clipboard.writeText(menu.path);
                   setCtxMenu(null);
@@ -368,7 +381,7 @@ export const SidebarContextMenu: Component = () => {
                 Copy Path
               </button>
               <button
-                class="ctx-menu-item"
+                role="menuitem" class="ctx-menu-item"
                 onClick={() => {
                   navigator.clipboard.writeText(menu.relativePath);
                   setCtxMenu(null);
@@ -377,7 +390,7 @@ export const SidebarContextMenu: Component = () => {
                 Copy Relative Path
               </button>
               <button
-                class="ctx-menu-item"
+                role="menuitem" class="ctx-menu-item"
                 onClick={() => {
                   menu.onRename?.();
                   setCtxMenu(null);
@@ -385,9 +398,10 @@ export const SidebarContextMenu: Component = () => {
               >
                 Rename
               </button>
+              <button role="menuitem" class="ctx-menu-item" onClick={async()=>{setCtxMenu(null);const {open}=await import("@tauri-apps/plugin-dialog");try{const destination=await open({directory:true,title:"Move to folder"});if(typeof destination==="string"){await moveEntry(menu.path,destination);setRefreshDir("*");}}catch(e){showError(`Move failed: ${String(e)}`);}}}>Move to folder…</button>
               <div class="ctx-menu-separator" />
               <button
-                class="ctx-menu-item ctx-menu-item-danger"
+                role="menuitem" class="ctx-menu-item ctx-menu-item-danger"
                 onClick={(e) => {
                   e.stopPropagation();
                   const info = { path: menu.path, name: menu.name, isDir: menu.isDir, onDeleted: menu.onDeleted };
@@ -396,7 +410,7 @@ export const SidebarContextMenu: Component = () => {
                   requestAnimationFrame(() => setDeleteConfirm(info));
                 }}
               >
-                Delete
+                Move to Trash
               </button>
             </div>
           );
@@ -407,31 +421,34 @@ export const SidebarContextMenu: Component = () => {
         {(() => {
           const info = deleteConfirm()!;
           return (
-            <div class="delete-modal-backdrop" onClick={() => setDeleteConfirm(null)}>
+            <div class="delete-modal-backdrop" onClick={() => {if(!deleting())setDeleteConfirm(null);}}>
               <div ref={deleteModalRef} class="delete-modal" role="alertdialog" aria-modal="true" aria-labelledby="delete-modal-title" aria-describedby="delete-modal-body" onClick={(e) => e.stopPropagation()}>
-                <div id="delete-modal-title" class="delete-modal-title">Delete {info.isDir ? "Folder" : "File"}</div>
+                <div id="delete-modal-title" class="delete-modal-title">Move {info.isDir ? "Folder" : "File"} to Trash</div>
                 <div id="delete-modal-body" class="delete-modal-body">
-                  Are you sure you want to delete <strong>{info.name}</strong>?
-                  {info.isDir && <span> This will delete all contents inside it.</span>}
-                  <br />This cannot be undone.
+                  Move <strong>{info.name}</strong> to Trash?
+                  {info.isDir && <span> Its contents will move with it.</span>}
+                  <br />You can restore it from Trash in Finder.
                 </div>
+                <Show when={deleteError()}><p role="alert">{deleteError()}</p></Show>
                 <div class="delete-modal-actions">
-                  <button class="delete-modal-btn delete-modal-cancel" onClick={() => setDeleteConfirm(null)}>
+                  <button class="delete-modal-btn delete-modal-cancel" onClick={() => {if(!deleting())setDeleteConfirm(null);}}>
                     Cancel
                   </button>
                   <button
-                    class="delete-modal-btn delete-modal-confirm"
+                    class="delete-modal-btn delete-modal-confirm" disabled={deleting()}
                     onClick={async () => {
+                      if (deleting()) return;
+                      setDeleting(true); setDeleteError("");
                       try {
-                        await deleteEntry(info.path);
+                        setLastTrashed(await deleteEntry(info.path));
                         info.onDeleted?.();
+                        setDeleteConfirm(null);
                       } catch (err) {
-                        console.error("Delete failed:", err);
-                      }
-                      setDeleteConfirm(null);
+                        setDeleteError(`Could not move to Trash: ${String(err)}`);
+                      } finally { setDeleting(false); }
                     }}
                   >
-                    Delete
+                    Move to Trash
                   </button>
                 </div>
               </div>

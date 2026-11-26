@@ -51,3 +51,12 @@ describe("external file changes", () => {
   expect(engine.getText()).toBe("keep"); stop(); engine.dispose();
  });
 });
+it("retains a clean buffer as a recoverable dirty draft when the file disappears", async () => {
+ const engine = createEditorEngine("keep this writing"); const conflicts = vi.fn();
+ const stop = await setupFileWatcher({getTabs: () => [{id: "note", type: "file", name: "Draft", path: "/note.md", dirty: false}], getEngine: () => engine, showConflictDialog: conflicts});
+ mocks.read.mockRejectedValueOnce(new Error("not found"));
+ await mocks.receive({payload: {path: "/note.md"}});
+ expect(engine.getText()).toBe("keep this writing"); expect(engine.dirty()).toBe(true);
+ expect(conflicts).toHaveBeenCalledWith("note", "Draft", null);
+ stop(); engine.dispose();
+});

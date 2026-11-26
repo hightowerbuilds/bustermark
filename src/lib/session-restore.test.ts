@@ -3,7 +3,7 @@ import { prepareSessionRestore } from "./session-restore";
 import type { SessionState, SessionTab } from "./ipc";
 
 function tab(overrides: Partial<SessionTab> = {}): SessionTab {
-  return { id: "file_1", type: "file", name: "Draft.md", path: "/notes/Draft.md", dirty: false,
+  return { id: "file_1", type: "file", name: "Draft.md", path: overrides.id ? `/notes/${overrides.id}.md` : "/notes/Draft.md", dirty: false,
     cursor_line: 3, cursor_col: 2, scroll_top: 120, backup_key: null, ...overrides };
 }
 function session(tabs: SessionTab[]): SessionState {
@@ -127,4 +127,15 @@ describe("session restoration", () => {
     const restored = await prepareSessionRestore(saved, io);
     expect(restored.tabs.map(tab => tab.id)).toEqual(["file_2"]); expect(restored.splitView).toBeNull();
   });
+});
+it("deduplicates restored aliases while preserving divergent dirty backups as drafts", async () => {
+  const io = { ...deps(), resolvePath: vi.fn(async () => "/real/note.md") };
+  const restored = await prepareSessionRestore(session([
+    tab({path: "/shortcut/note.md"}),
+    tab({id: "alias", path: "/real/note.md"}),
+    tab({id: "draft", path: "/shortcut/note.md", dirty: true, backup_key: "backup"}),
+  ]), io);
+  expect(restored.tabs.map(t => [t.id, t.path])).toEqual([["file_1", "/real/note.md"], ["draft", ""]]);
+  expect(restored.fileTexts.draft).toBe("unsaved text");
+  expect(restored.conflicts).toEqual([]);
 });

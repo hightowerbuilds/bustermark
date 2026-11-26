@@ -20,7 +20,7 @@ export type BarLine =
   | { kind: "invalid"; command?: string; message: string };
 
 /** Commands that move the writer to another note, so the bar closes after them. */
-const CLOSES_BAR = new Set(["note open", "document create", "selection ai", "selection lookup", "selection voice"]);
+const CLOSES_BAR = new Set(["note open", "document create", "selection ai", "selection lookup"]);
 const SELECTION_TARGET = JSON.stringify(snapshotSchema);
 const ALIASES: Record<string, string> = { help: "commands list" };
 

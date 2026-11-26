@@ -17,10 +17,10 @@ function setup() {
   const appearance = createWritingAppearance({ tabIds: () => ["file_1", "file_2"], load: () => null, save: () => {} });
   const commands = new FeatureCommands();
   registerWritingAppearanceCommands(commands, appearance);
-  ctx.value = { appearance, commands, store: { tabs: [{ id: "file_1", name: "Mercury.md" }, { id: "file_2", name: "Tin.md" }] } };
+  ctx.value = { appearance, commands, store: { settings: {font_size: 14}, tabs: [{ id: "file_1", name: "Mercury.md", type: "file" }, { id: "file_2", name: "Tin.md", type: "file" }] } };
   const root = document.createElement("div"); document.body.append(root);
   const mount = (component: (props: any) => any, props: Record<string, unknown> = {}) => { dispose = render(() => createComponent(component, props), root); };
-  const center = () => appearance.apply({ scope: "tab", tabId: "file_1", revision: appearance.state.revision, changes: { alignment: "center", columnWidth: 760 } });
+  const center = () => appearance.apply({ scope: "tab", tabId: "file_1", revision: appearance.state.revision, changes: { alignment: "left", columnWidth: 960 } });
   return { appearance, root, mount, center };
 }
 
@@ -33,7 +33,7 @@ describe("Undo for a layout change in the chat", () => {
     expect(button.disabled).toBe(false);
     button.click();
     await vi.waitFor(() => expect(f.root.textContent).toBe("Undone"));
-    expect(f.appearance.forTab("file_1").alignment).toBe("left");
+    expect(f.appearance.forTab("file_1").alignment).toBe("center");
   });
 
   it("is disabled once a later layout change has happened", () => {
@@ -46,23 +46,22 @@ describe("Undo for a layout change in the chat", () => {
 });
 
 describe("Settings › Note layout", () => {
-  it("lists notes with their own layout and resets one", async () => {
-    const f = setup();
-    f.mount(NoteLayoutSettings);
-    expect(f.root.textContent).toContain("Every note uses the default layout.");
-    f.center();
-    await vi.waitFor(() => expect(f.root.textContent).toContain("Mercury.md: its own layout"));
-    f.root.querySelector<HTMLButtonElement>('[aria-label="Reset the layout of Mercury.md"]')!.click();
-    await vi.waitFor(() => expect(f.root.textContent).toContain("Every note uses the default layout."));
-    expect(f.appearance.forTab("file_1").columnWidth).toBe(0);
+  it("edits and resets a temporary note override independently of defaults", async () => {
+    const f = setup(); f.mount(NoteLayoutSettings);
+    const scope = f.root.querySelector("select")!;
+    scope.value = "tab"; scope.dispatchEvent(new Event("change", {bubbles:true}));
+    const width = f.root.querySelector<HTMLInputElement>('input[type="number"]')!;
+    width.value = "960"; width.dispatchEvent(new Event("change", {bubbles:true}));
+    expect(f.appearance.forTab("file_1").columnWidth).toBe(960);
+    expect(f.appearance.forTab("file_2").columnWidth).toBe(760);
+    [...f.root.querySelectorAll("button")].find(b=>b.textContent==="Reset this scope")!.click();
+    expect(f.appearance.forTab("file_1").columnWidth).toBe(760);
+    expect(f.root.textContent).toContain("temporary");
   });
-
-  it("offers Reset defaults when every note's layout was changed", async () => {
-    const f = setup();
-    f.appearance.apply({ scope: "app", revision: 0, changes: { lineHeight: 1.8 } });
+  it("resets saved defaults", () => {
+    const f = setup(); f.appearance.apply({scope:"app",revision:0,changes:{lineHeight:1.8}});
     f.mount(NoteLayoutSettings);
-    expect(f.root.textContent).toContain("Every note: changed defaults");
-    [...f.root.querySelectorAll("button")].find(b => b.textContent === "Reset defaults")!.click();
-    await vi.waitFor(() => expect(f.root.textContent).toContain("Every note uses the default layout."));
+    [...f.root.querySelectorAll("button")].find(b=>b.textContent==="Reset this scope")!.click();
+    expect(f.appearance.state.app.lineHeight).not.toBe(1.8);
   });
 });

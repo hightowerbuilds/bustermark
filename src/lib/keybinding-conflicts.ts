@@ -15,7 +15,8 @@ const MODIFIER_ORDER = ["Mod", "Ctrl", "Shift", "Alt", "Meta"];
 function canonicalPart(part: string): string {
   const trimmed = part.trim();
   const lower = trimmed.toLowerCase();
-  if (lower === "cmd" || lower === "command" || lower === "ctrl" || lower === "control") return "Mod";
+  if (lower === "cmd" || lower === "command") return "Mod";
+  if (lower === "ctrl" || lower === "control") return typeof navigator !== "undefined" && navigator.platform.startsWith("Mac") ? "Ctrl" : "Mod";
   if (lower === "mod") return "Mod";
   if (lower === "shift") return "Shift";
   if (lower === "alt" || lower === "option") return "Alt";

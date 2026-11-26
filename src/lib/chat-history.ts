@@ -10,10 +10,11 @@ export interface SavedChat extends AssistantSnapshot {
   updatedAt: number;
 }
 export interface ChatArchive { version: 1; activeId: string; chats: SavedChat[] }
-export interface ChatHistoryStorage { load(): Promise<unknown>; save(archive: ChatArchive): Promise<void> }
+export interface ChatHistoryStorage { load(): Promise<unknown>; save(archive: ChatArchive): Promise<void>; checkpoint?(update: {activeId: string; chats: SavedChat[]}): Promise<void> }
 export const nativeChatHistory: ChatHistoryStorage = {
   load: () => invoke("chat_history_load"),
   save: history => invoke("chat_history_save", { history }),
+  checkpoint: update => invoke("chat_history_checkpoint", { update }),
 };
 
 const object = (value: unknown): value is Record<string, any> => !!value && typeof value === "object" && !Array.isArray(value);
@@ -92,6 +93,7 @@ export function readChatArchive(value: unknown): ChatArchive | null {
 }
 
 export function chatPreview(entries: AssistantEntry[]): string {
-  const entry = [...entries].reverse().find(e => e.kind === "user" || (e.kind === "assistant" && e.text));
+  let entry: AssistantEntry | undefined;
+  for (let i = entries.length - 1; i >= 0; i--) { const e = entries[i]; if (e.kind === "user" || (e.kind === "assistant" && e.text)) { entry = e; break; } }
   return entry && "text" in entry ? entry.text.replace(/\s+/g, " ").slice(0, 120) : "No messages yet";
 }

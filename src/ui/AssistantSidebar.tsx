@@ -1,8 +1,13 @@
+import { uiScale } from "../lib/ui-scale";
 import { For, Match, Show, Switch, createEffect, createSignal, on, onCleanup, onMount, type JSX } from "solid-js";
 import { useBuster } from "../lib/buster-context";
 import { assistantModels, cliName, effortsFor, formatElapsed, type AssistantEntry, type Effort } from "../lib/assistant";
 import { AI_PROVIDERS, opencodeModels, providerName, type AiProvider, type OpencodeModel } from "../lib/ai-oneshot";
 import { diffWordsWithSpace } from "diff";
+import { createPointerDrag } from "../lib/pointer-drag";
+import { shortcutLabel } from "../lib/app-commands";
+import AssistantMarkdown from "./AssistantMarkdown";
+import ProviderSetup from "./ProviderSetup";
 import ShaderPreview from "./ShaderPreview";
 import SchemePreview from "./SchemePreview";
 import LayoutUndo from "./LayoutUndo";
@@ -19,12 +24,6 @@ const CONNECTION = (cli: string) => ({
   ready: { tone: "good", label: `Connected through ${cli}` },
   error: { tone: "bad", label: `Could not reach ${cli}. Click to check again.` },
 }) as const;
-/** How to sign in, per CLI. */
-const SIGN_IN: Record<AiProvider, JSX.Element> = {
-  claude: <>In a terminal, run <code>claude</code> and sign in with your Claude account, then check again.</>,
-  codex: <>In a terminal, run <code>codex login</code> and sign in with your ChatGPT account, then check again.</>,
-  opencode: <>In a terminal, run <code>opencode auth login</code>, then check again.</>,
-};
 const COMPANY: Record<AiProvider, string> = { claude: "Anthropic", codex: "OpenAI", opencode: "your OpenCode provider" };
 
 const TOOL_STATUS = { running: "running", awaiting: "needs approval", done: "done", failed: "failed", denied: "declined", cancelled: "cancelled" } as const;
@@ -71,6 +70,9 @@ export default function AssistantSidebar(props: { onClose: () => void }) {
   const state = assistant.state;
   const draft = () => state.draft;
   const setDraft = assistant.setDraft;
+  const [visibleCount, setVisibleCount] = createSignal(100);
+  createEffect(on(() => state.activeId, () => setVisibleCount(100)));
+  const visibleEntries = () => state.entries.slice(-visibleCount());
   const [historyOpen, setHistoryOpen] = createSignal(false);
   const [historyQuery, setHistoryQuery] = createSignal("");
   const [renaming, setRenaming] = createSignal<string | null>(null);
@@ -136,8 +138,8 @@ export default function AssistantSidebar(props: { onClose: () => void }) {
 
   const needsSetup = () => state.connection === "missing" || state.connection === "logged-out";
   let sidebar!: HTMLElement;
-  const files = useChatAttachments(() => sidebar);
-  const canSend = () => state.ready && !state.switching && !state.running && (!!draft().trim() || files.attachments().length > 0) && !needsSetup();
+  const files = useChatAttachments(() => sidebar, undefined, undefined, () => `${state.activeId}:${state.provider}:${state.open}`);
+  const canSend = () => state.ready && !state.switching && !state.running && !files.pending() && (!!draft().trim() || files.attachments().length > 0) && !needsSetup();
   const connection = () => CONNECTION(cliName(state.provider))[state.connection];
   // OpenCode's own model list, fetched the first time a chat uses OpenCode.
   const [opencodeList, setOpencodeList] = createSignal<OpencodeModel[]>([]);
@@ -165,21 +167,10 @@ export default function AssistantSidebar(props: { onClose: () => void }) {
     input.focus({ preventScroll: true });
   }
 
+  const dragResize = createPointerDrag();
   function resize(event: PointerEvent) {
-    event.preventDefault();
-    const startX = event.clientX;
-    const startWidth = state.width;
-    document.body.style.userSelect = "none";
-    document.body.style.cursor = "col-resize";
-    const move = (e: PointerEvent) => assistant.setWidth(startWidth - (e.clientX - startX));
-    const up = () => {
-      document.removeEventListener("pointermove", move);
-      document.removeEventListener("pointerup", up);
-      document.body.style.userSelect = "";
-      document.body.style.cursor = "";
-    };
-    document.addEventListener("pointermove", move);
-    document.addEventListener("pointerup", up);
+    event.preventDefault(); const x=event.clientX,width=state.width;
+    dragResize(event,e=>assistant.setWidth(width-(e.clientX-x)/uiScale()));
   }
 
   const entryView = (entry: AssistantEntry) => (
@@ -199,7 +190,7 @@ export default function AssistantSidebar(props: { onClose: () => void }) {
             <details class="as-thinking"><summary>{e().streaming && !e().text ? "Thinking…" : "Thought"}</summary><p>{e().thinking}</p></details>
           </Show>
           <Show when={e().text} fallback={<Show when={e().streaming && !e().thinking}><span class="as-pending" aria-label={`Waiting for ${providerName(state.provider)}`} /></Show>}>
-            <p class="as-text">{e().text}</p>
+            <AssistantMarkdown text={e().text} streaming={e().streaming} />
           </Show>
         </div>
       }</Match>
@@ -277,7 +268,7 @@ export default function AssistantSidebar(props: { onClose: () => void }) {
   );
 
   return (
-    <aside ref={sidebar} class="assistant-sidebar" classList={{ "as-drop-target": files.dragging() }} role="complementary" aria-label="Language Model" style={{ width: `${state.width}px` }} onClick={focusInput}>
+    <aside ref={sidebar} class="assistant-sidebar" classList={{ "as-drop-target": files.dragging() }} role="complementary" aria-label="Language Model" style={{ width: `${state.width * uiScale()}px` }} onClick={focusInput}>
       <div class="as-resize" onPointerDown={resize} aria-hidden="true" />
       <header class="as-header">
         <button class={`as-status as-status-${connection().tone}`} title={state.connectionDetail || connection().label}
@@ -287,7 +278,7 @@ export default function AssistantSidebar(props: { onClose: () => void }) {
           onClick={() => setHistoryOpen(value => !value)}>History</button>
         <button class="as-icon" title="New chat" aria-label="New chat" disabled={!state.ready || state.switching}
           onClick={async () => { await assistant.newChat(); setHistoryOpen(false); input?.focus(); }}><PlusIcon /></button>
-        <button class="as-icon" title={`Close (${navigator.platform.startsWith("Mac") ? "Cmd" : "Ctrl"}+Shift+A)`} aria-label="Close Language Model" onClick={props.onClose}><CloseIcon /></button>
+        <button class="as-icon" title={`Close (${shortcutLabel("assistant.toggle", store.settings.keybindings)})`} aria-label="Close Language Model" onClick={props.onClose}><CloseIcon /></button>
       </header>
       <div class="as-chat-heading"><span title={activeTitle()}>{activeTitle()}</span>
         <span class="as-chat-save" role="status">{!state.ready ? "Loading…" : state.switching ? "Switching…" : state.saveError ? "Not saved" : state.dirty ? "Saving…" : "Saved"}</span>
@@ -339,19 +330,21 @@ export default function AssistantSidebar(props: { onClose: () => void }) {
       <Show when={needsSetup() || state.connection === "error"}>
         <div class="as-setup" role="alert">
           <p>{state.connectionDetail || connection().label}</p>
-          <Show when={state.connection === "logged-out"}><p class="as-hint">{SIGN_IN[state.provider]}</p></Show>
+          <ProviderSetup provider={state.provider} />
           <button class="as-button" onClick={() => void assistant.refreshStatus()}>Check again</button>
         </div>
       </Show>
 
       <div class="as-transcript" role="log" aria-live="polite" ref={transcript}>
-        <For each={state.entries}>{entryView}</For>
+        <Show when={state.entries.length > visibleCount()}><button class="as-button" onClick={() => { const height = transcript?.scrollHeight ?? 0, top = transcript?.scrollTop ?? 0; setVisibleCount(n => n + 100); queueMicrotask(() => { if (transcript) transcript.scrollTop = top + transcript.scrollHeight - height; }); }}>Show 100 earlier entries ({state.entries.length - visibleCount()} hidden)</button></Show>
+        <For each={visibleEntries()}>{entryView}</For>
       </div>
 
       <form class="as-composer" onSubmit={submit}>
         <Show when={files.attachments().length}>
           <AttachmentChips attachments={files.attachments()} onRemove={files.remove} />
         </Show>
+        <Show when={files.pending()}><p role="status">Preparing attachments…</p></Show>
         <Show when={files.error()}><p class="as-attach-error" role="alert">{files.error()}</p></Show>
         <Show when={state.provider === "opencode" && files.attachments().some(a => a.kind === "image") && !opencodeSeesImages()}>
           <p class="as-hint">{opencodeList().some(model => model.image)
@@ -384,7 +377,7 @@ export default function AssistantSidebar(props: { onClose: () => void }) {
         </div>
         <div class="as-composer-bar">
           <span class="as-picker">
-            <select class="as-select" aria-label="Provider" title="Which AI answers, through its command-line tool and your subscription" value={state.provider}
+            <select class="as-select" aria-label="Provider for this chat" title="Provider for this chat; writing actions use AI Settings" value={state.provider}
               disabled={state.running || !state.ready || state.switching}
               onChange={e => assistant.setProvider(e.currentTarget.value as AiProvider)}>
               <For each={AI_PROVIDERS}>{p => <option value={p.id}>{p.name}</option>}</For>
@@ -412,7 +405,7 @@ export default function AssistantSidebar(props: { onClose: () => void }) {
           </span>
           <span class="as-spacer" />
           <button class="as-attach" type="button" title="Attach images or text files (or drop them here)" aria-label="Attach files"
-            disabled={!state.ready || state.switching} onClick={() => void files.pick()}><PaperclipIcon /></button>
+            disabled={!state.ready || state.switching || files.pending()} onClick={() => void files.pick()}><PaperclipIcon /></button>
           <Show when={state.running} fallback={
             <button class="as-send" type="submit" title="Send (Enter)" aria-label="Send" disabled={!canSend()}><SendIcon /></button>
           }>

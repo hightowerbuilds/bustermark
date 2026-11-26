@@ -18,7 +18,7 @@ const io = vi.hoisted(() => ({
   write: vi.fn(async (_path: string, text: string) => { io.disk = text; }),
 }));
 vi.mock("@tauri-apps/plugin-fs", () => ({ writeTextFile: io.write }));
-vi.mock("../lib/ipc", () => ({
+vi.mock("../lib/ipc", () => ({ writeSelectedFile: io.write, resolveFilePath: vi.fn(async (path: string) => path),
   writeFile: io.write, watchFile: vi.fn(async () => {}), unwatchFile: vi.fn(async () => {}),
   saveBackupBuffer: vi.fn(async (_path, text) => { io.backup = text; return "backup"; }),
   saveSession: vi.fn(async session => { io.session = session; }),

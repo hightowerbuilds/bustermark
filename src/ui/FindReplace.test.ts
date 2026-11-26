@@ -197,3 +197,20 @@ describe("Find/Replace document revisions", () => {
     expect(f.original.getText()).toBe("quiet QUIET");
   });
 });
+it.each([
+  ["aaaa", "aa", "X", false, "XX", 2],
+  ["foobar foobar", "(?<=foo)bar", "X", true, "fooX fooX", 2],
+  ["foo foo", "foo(?= |$)", "$&!", true, "foo! foo!", 2],
+  ["abc abc", "(?<first>a)(b)c", "$<first>-$2-$$", true, "a-b-$ a-b-$", 2],
+  ["😀x", "(?=.)", "|", true, "|😀|x", 2],
+  ["abc", "^|$", "!", true, "!abc!", 2],
+  ["abc", "b", "$`-$'", true, "aa-cc", 1],
+] as const)("replaces from original full context: %s / %s", (source, query, replacement, regex, expected, count) => {
+  const f = fixture(source);
+  f.type("Find", query); f.type("Replace", replacement);
+  if (regex) f.click("Regular expression (Alt+R)");
+  f.click("Replace all");
+  expect(f.original.getText()).toBe(expected);
+  expect(f.root.querySelector('[role="status"]')?.textContent).toContain(`Replaced ${count}`);
+  f.original.undo(); expect(f.original.getText()).toBe(source);
+});

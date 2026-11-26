@@ -73,7 +73,7 @@ never publishes an unsigned build.
 | Print / Quick Open | Command-P / Command-Option-P |
 | Command bar | Control-backtick; try `/help`, `/app status`, or `/notes list`, or type a request |
 | API and search keys | Login Keychain; keys stay out of saved settings |
-| Read aloud | Native AVSpeechSynthesizer and installed macOS voices |
+| Read aloud | Removed at the owner’s request (2026-11-26); no native speech backend or playback controls |
 | Selection lookup | Installed Apple Dictionary dictionaries |
 | Clipboard and dictation | Native Edit menu cut/copy/paste selectors |
 | Distribution | `.app` and `.dmg` |
@@ -141,3 +141,59 @@ v0.1.0 (2026-10-20) is the first signed release: an Intel DMG signed with the De
 ID, notarized by Apple (app and disk image both Accepted), and stapled. Installed from
 the DMG and launched from Finder, it opened without a Gatekeeper warning, and Claude
 Code connected. See the [Intel release build log](../growth/build-log/2026-10-20-intel-release.md).
+
+
+## 2026-11-26 — Docket review #9–39 and removal of narration
+
+Implemented the 31 items in the owner's original numbered range. The current
+behavior is described in [the user guide](user-guide.md) and
+[architecture reference](architecture.md).
+
+Verification performed on this Mac:
+
+- Full frontend suite: 853 tests passed after removing the 23 obsolete speech tests.
+  TypeScript, production frontend and normal native debug builds passed.
+  Native suite: 110 passed, two pre-existing ignores; path package: 54 passed.
+  Clippy with `-D warnings` passed. The native build still reports two Objective-C
+  deprecation warnings for macOS printer PPD capability lookup; Vite reports the
+  existing large-bundle advisory. Neither prevents the build.
+- Browser checks at 800×600 and 100%, 150%, 200% Interface Size: 32/48/64-pixel
+  controls, 36/54/72-pixel tab bars, no horizontal document overflow. Two panes
+  remain 382 pixels wide at 100%; larger interface sizes use the explicit pane
+  switcher, preserving 746/728-pixel writing panes and the split configuration.
+- Native WebKit checks: tree Home/End, F2 rename and cancellation, keyboard
+  context menu and Escape focus restoration, named settings controls, pressed
+  states, and Help modal focus/return all passed. Native accessibility inspection
+  exposed tab names, note-editor labels, formatting states and navigation controls.
+- Native print/PDF acceptance: 22 assertions passed. Letter portrait produced
+  eight pages; page-range export contained exactly the original page 2; landscape
+  A4 produced eleven pages. Both complete PDFs retained the final draft marker.
+  Range bounds, captured-draft preservation, user/model cancellation and model
+  confirmation passed.
+- One real printer job, HP OfficeJet 3830 series job 12: two copies of pages 2–3,
+  Letter portrait, one-sided. CUPS reported `completed`, two copies, four sheets
+  and four impressions completed. Physical paper was not visually inspected.
+  The printer advertises no automatic duplex; those choices are disabled. No
+  duplex output is claimed as tested. Native discovery now emits a JSON boolean
+  for this capability, avoiding a Rust deserialization failure.
+- Interrupted pointer gestures, nested modal cleanup, stale requests, save
+  failure/retry, inactive-chat rename checkpoints, memory budgets, filesystem
+  durability and cache eviction are covered by automated regression tests.
+
+The owner stopped VoiceOver testing and requested removal of in-app narration.
+VoiceOver was turned off and confirmed stopped. No VoiceOver listening pass is
+claimed. The app's separate selected-text Read aloud feature was removed in full:
+selection button, playback dock, command registration, native IPC, synthesis
+bridge, voice discovery and its AVFoundation build dependency. Keyboard and
+accessible-label support remain. Earlier speech plans and dated build logs are
+historical; they do not describe a supported feature.
+
+The native test harnesses use isolated application identifiers. The final normal
+app build excludes the harness and performs no automatic printer or narration test.
+
+Cephalopod synchronization: 29 of the original 31 target items were recorded as
+completed. The final update for #31 (accessible controls), #34 (print preview),
+and retirement of the earlier speech-verification task could not be written:
+the service returned `Authentication required`. Reconnect Cephalopod, then close
+those three entries with the evidence and owner decision above. This is a board
+synchronization step; their implementation is finished.

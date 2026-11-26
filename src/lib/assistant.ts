@@ -1,5 +1,5 @@
 import { createStore, produce } from "solid-js/store";
-import { createSignal } from "solid-js";
+import { batch, createSignal } from "solid-js";
 import { buildAssistantTools, type AssistantTool, type ToolTarget } from "./assistant-tools";
 import type { AssistantTransport, CliStatus, SessionEvent, ToolCall, ToolImage } from "./assistant-transport";
 import { composeMessage, type ChatAttachment } from "./chat-attachments";
@@ -159,7 +159,7 @@ export function createAssistant(deps: AssistantDeps) {
   const save = (key: string, value: string) => { try { deps.storage?.set(key, value); } catch { /* storage is optional */ } };
   const savedModel = load(STORAGE.model);
   const savedEffort = load(STORAGE.effort);
-  const [state, setState] = createStore<AssistantState>({
+  const [state, writeState] = createStore<AssistantState>({
     draft: "",
     open: load(STORAGE.open) === "true",
     width: Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, Number(load(STORAGE.width)) || 380)),
@@ -176,6 +176,11 @@ export function createAssistant(deps: AssistantDeps) {
     ...(deps.initial ? { model: claudeModel(deps.initial.model), effort: deps.initial.effort, entries: deps.initial.entries,
       draft: deps.initial.draft, usage: deps.initial.usage, lastTurnMs: deps.initial.lastTurnMs } : {}),
   });
+  const [revision, setRevision] = createSignal(0);
+  const setState: typeof writeState = ((...args: any[]) => batch(() => {
+    (writeState as Function)(...args);
+    setRevision(value => value + 1);
+  })) as typeof writeState;
   // Last known status of the chat's CLI, for the connection dot.
   let claudeStatus: CliStatus | { error: string } | null = null;
   const [sessionId, setSessionId] = createSignal<string | null>(deps.initial?.sessionId ?? null);
@@ -496,7 +501,7 @@ export function createAssistant(deps: AssistantDeps) {
     (await subscription)();
   }
 
-  return { state, send, stop, approve, reset, suspend, snapshot, setDraft: (text: string) => setState("draft", text), setModel, setEffort, setProvider, setOpen, setWidth, refreshStatus, dispose, sessionId };
+  return { state, revision, send, stop, approve, reset, suspend, snapshot, setDraft: (text: string) => setState("draft", text), setModel, setEffort, setProvider, setOpen, setWidth, refreshStatus, dispose, sessionId };
 }
 
 export type AssistantService = ReturnType<typeof createAssistant>;

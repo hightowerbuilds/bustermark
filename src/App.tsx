@@ -1,3 +1,9 @@
+import HelpDialog from "./ui/HelpDialog";
+import { createPointerDrag } from "./lib/pointer-drag";
+import { uiScale } from "./lib/ui-scale";
+import { hasModal } from "./lib/a11y";
+import SaveStatus from "./ui/SaveStatus";
+import RecoveryBanner from "./ui/RecoveryBanner";
 import { Component, Show, createMemo, createSignal, onCleanup } from "solid-js";
 import Sidebar from "./ui/Sidebar";
 import CanvasTabBar from "./ui/CanvasTabBar";
@@ -6,13 +12,12 @@ import FindReplace from "./ui/FindReplace";
 import CommandPalette from "./ui/CommandPalette";
 import CommandBar from "./ui/CommandBar";
 import PanelLayout from "./ui/PanelLayout";
-import SpeechDock from "./ui/SpeechDock";
 import FooterNav from "./ui/FooterNav";
 import CanvasToasts from "./ui/CanvasToasts";
 import DirtyCloseDialog from "./ui/DirtyCloseDialog";
 import ExternalChangeDialog from "./ui/ExternalChangeDialog";
 import PrintDialog from "./ui/PrintDialog";
-import { createAppCommands, registerAppCommands, unregisterAppCommands, buildHotkeyDefinitions, resolveHotkey, type CommandDeps } from "./lib/app-commands";
+import { createAppCommands, registerAppCommands, unregisterAppCommands, buildHotkeyDefinitions, resolveHotkey, shortcutLabel, type CommandDeps } from "./lib/app-commands";
 import { createHotkeys } from "@tanstack/solid-hotkeys";
 import { normalizeHotkey } from "./lib/keybinding-conflicts";
 import { useBuster } from "./lib/buster-context";
@@ -25,6 +30,13 @@ import "./styles/ide.css";
 
 const App: Component = () => {
   const { store, setStore, engines, actions, assistant, printing } = useBuster();
+  const [windowWidth, setWindowWidth] = createSignal(window.innerWidth);
+  const resized = () => setWindowWidth(window.innerWidth);
+  window.addEventListener("resize", resized); onCleanup(() => window.removeEventListener("resize", resized));
+  const [helpOpen,setHelpOpen]=createSignal(false);
+  const openHelp=()=>setHelpOpen(true);window.addEventListener("buster-help",openHelp);onCleanup(()=>window.removeEventListener("buster-help",openHelp));
+  const dragSidebar = createPointerDrag();
+  const compact = () => windowWidth() < 1100 * uiScale();
   let ideRootRef: HTMLDivElement | undefined;
   const [commandLineVisible, setCommandLineVisible] = createSignal(false);
   // The tab the command bar was opened over, so a command cannot be redirected by later focus changes.
@@ -122,6 +134,8 @@ const App: Component = () => {
     createSettingsTab: actions.createSettingsTab,
     createKeybindingsTab: actions.createKeybindingsTab,
     toggleAssistant,
+    toggleCommandLine,
+    openHelp,
     setSidebarVisible: (v: boolean | ((prev: boolean) => boolean)) =>
       updateSidebarVisible(v),
     findVisible: () => store.findVisible,
@@ -142,7 +156,7 @@ const App: Component = () => {
 
   // TanStack Hotkeys — user overrides from settings.keybindings
   createHotkeys(
-    () => printing.state.document ? [] : buildHotkeyDefinitions(commandDeps, store.settings.keybindings),
+    () => printing.state.document || hasModal() ? [] : buildHotkeyDefinitions(commandDeps, store.settings.keybindings),
     () => ({
       target: ideRootRef ?? document,
     }),
@@ -150,11 +164,6 @@ const App: Component = () => {
 
   createHotkeys(
     () => [
-      {
-        hotkey: { key: "`", ctrl: true },
-        callback: () => toggleCommandLine(),
-        options: { ignoreInputs: false },
-      },
       {
         hotkey: "Escape",
         callback: () => closeCommandLine(),
@@ -179,7 +188,8 @@ const App: Component = () => {
     if (["Meta", "Control", "Shift", "Alt"].includes(e.key)) return "";
 
     const parts: string[] = [];
-    if (e.metaKey || e.ctrlKey) parts.push("Mod");
+    if (e.metaKey) parts.push("Mod");
+    if (e.ctrlKey) parts.push(navigator.platform.startsWith("Mac") ? "Ctrl" : "Mod");
     if (e.shiftKey) parts.push("Shift");
     if (e.altKey) parts.push("Alt");
     parts.push(e.key.length === 1 ? e.key.toLowerCase() : e.key);
@@ -193,6 +203,7 @@ const App: Component = () => {
   }
 
   function handleShortcutChord(e: KeyboardEvent) {
+    if (hasModal() || (e.target as Element | null)?.closest("[data-shortcut-recording]")) { clearShortcutChord(); return; }
     const chord = shortcutChord();
     if (!chord) return;
 
@@ -286,7 +297,7 @@ const App: Component = () => {
   // ── JSX ─────────────────────────────────────────────────
 
   return (
-    <div ref={(el) => { ideRootRef = el; }} class="ide-container" tabindex={-1}>
+    <div ref={(el) => { ideRootRef = el; }} class="ide-container" classList={{"compact-ui":compact()}} tabindex={-1}>
       <a class="skip-link" href="#" onClick={(e) => {
         e.preventDefault();
         const el = document.querySelector<HTMLElement>(".tab-content.is-active .block-prose, .tab-content.is-active .canvas-editor textarea");
@@ -299,6 +310,7 @@ const App: Component = () => {
           if (el) el.focus({ preventScroll: true });
         }}>Skip to Sidebar</a>
       </Show>
+      <RecoveryBanner />
       <div class="ide-main">
         <div
           id="file-explorer-sidebar"
@@ -306,7 +318,7 @@ const App: Component = () => {
           role="complementary"
           aria-label="Sidebar"
           style={{
-            width: `${store.sidebarWidth}px`,
+            width: `${store.sidebarWidth * uiScale()}px`,
             display: store.sidebarVisible ? "flex" : "none",
           }}
         >
@@ -323,33 +335,20 @@ const App: Component = () => {
               e.preventDefault();
               const startX = e.clientX;
               const startW = store.sidebarWidth;
-              document.body.style.userSelect = "none";
-              document.body.style.cursor = "col-resize";
-              const onMove = (ev: PointerEvent) => {
-                const w = startW + (ev.clientX - startX);
-                setStore("sidebarWidth", Math.max(140, Math.min(600, w)));
-              };
-              const onUp = () => {
-                document.removeEventListener("pointermove", onMove);
-                document.removeEventListener("pointerup", onUp);
-                document.body.style.userSelect = "";
-                document.body.style.cursor = "";
-              };
-              document.addEventListener("pointermove", onMove);
-              document.addEventListener("pointerup", onUp);
+              dragSidebar(e, ev => setStore("sidebarWidth", Math.max(140, Math.min(600, startW + (ev.clientX - startX) / uiScale()))));
             }}
           />
         </div>
         <button
           class="sidebar-bumper"
-          title={`${store.sidebarVisible ? "Hide" : "Show"} File Explorer (⌘B)`}
+          title={`${store.sidebarVisible ? "Hide" : "Show"} File Explorer (${shortcutLabel("view.toggleSidebar", store.settings.keybindings)})`}
           aria-label={`${store.sidebarVisible ? "Hide" : "Show"} File Explorer`}
           aria-expanded={store.sidebarVisible}
           aria-controls="file-explorer-sidebar"
-          aria-keyshortcuts="Meta+B Control+B"
+
           onClick={() => updateSidebarVisible(v => !v)}
         ><span aria-hidden="true">{store.sidebarVisible ? "‹" : "›"}</span></button>
-        <div class="editor-area" role="main" aria-label="Editor">
+        <div class="editor-area" onPointerDown={() => { if (compact()) { updateSidebarVisible(false); assistant.setOpen(false); } }} role="main" aria-label="Editor">
           <div class="editor-toolbar">
             <CanvasTabBar
               tabs={store.tabs}
@@ -366,13 +365,13 @@ const App: Component = () => {
               onReorder={actions.reorderTabs}
               onOpenAlongside={actions.openTabAlongside}
             />
-            <button class="split-view-toggle" aria-label="Command bar"
-              title="Ask the Language Model, or type / for a command (Ctrl+`)" aria-keyshortcuts="Control+`"
+            <button class="split-view-toggle command-line-toggle" aria-label="Command bar"
+              title={`Ask the Language Model, or type / for a command (${shortcutLabel("view.commandBar", store.settings.keybindings)})`}
               aria-pressed={commandLineVisible()} onClick={toggleCommandLine}>
               <span aria-hidden="true">/</span>Command
             </button>
             <button class="split-view-toggle print-action" aria-label="Print current document"
-              title="Print current document (Cmd/Ctrl+P)" aria-keyshortcuts="Meta+P Control+P"
+              title={`Print current document (${shortcutLabel("file.print", store.settings.keybindings)})`}
               disabled={actions.activeTab()?.type !== "file" || !!printing.state.document}
               onClick={() => printing.open(store.activeTabId)}>Print</button>
             <button class="split-view-toggle" disabled={store.tabs.length < 2}
@@ -399,7 +398,6 @@ const App: Component = () => {
           <div class="editor-content">
             <PanelLayout renderPanel={renderPanel} />
           </div>
-          <SpeechDock />
           <CanvasStatusBar
               line={store.cursorLine}
               col={store.cursorCol}
@@ -412,16 +410,17 @@ const App: Component = () => {
         </div>
         <button
           class="assistant-bumper"
-          title={`${assistant.state.open ? "Hide" : "Show"} Language Model (${navigator.platform.startsWith("Mac") ? "Cmd" : "Ctrl"}+Shift+A)`}
+          title={`${assistant.state.open ? "Hide" : "Show"} Language Model (${shortcutLabel("assistant.toggle", store.settings.keybindings)})`}
           aria-label={`${assistant.state.open ? "Hide" : "Show"} Language Model`}
           aria-expanded={assistant.state.open}
-          aria-keyshortcuts="Control+Shift+A"
+
           onClick={() => assistant.state.open ? closeAssistant() : openAssistant()}
         ><span aria-hidden="true">{assistant.state.open ? "›" : "‹"}</span></button>
         <Show when={assistant.state.open}>
           <AssistantSidebar onClose={closeAssistant} />
         </Show>
       </div>
+      <SaveStatus />
       <FooterNav />
       <CommandBar
         visible={commandLineVisible()}
@@ -434,13 +433,24 @@ const App: Component = () => {
         visible={store.paletteVisible}
         workspaceRoot={store.workspaceRoot}
         onClose={() => { setStore("paletteVisible", false); setStore("paletteInitialQuery", ""); }}
-        onFileSelect={actions.handleFileSelect}
+        onFileSelect={async path => {
+          const id = await actions.openFile(path);
+          if (!id) return false;
+          for (let i = 0; i < 60 && !engines.get(id); i++) await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+          if (store.activeTabId !== id) throw new Error("The active note changed while opening. Select the match again.");
+          if (!engines.get(id)) throw new Error("The note is still loading. Try the match again.");
+          return true;
+        }}
+        notesRoot={store.notesRoot}
+        liveNotes={() => store.tabs.filter(tab => tab.type === "file" && engines.get(tab.id)).map(tab => ({tabId:tab.id,path:tab.path,name:tab.name,text:engines.get(tab.id)!.getText(),active:tab.id===store.activeTabId}))}
+        onTabSelect={actions.switchToTab}
         onGoToLine={handleGoToLine}
         initialQuery={store.paletteInitialQuery}
         recentFiles={store.recentFiles}
       />
       <CanvasToasts />
       <PrintDialog printing={printing} />
+      <HelpDialog visible={helpOpen()} onClose={()=>setHelpOpen(false)}/>
       <DirtyCloseDialog
         visible={store.dirtyCloseTabId !== null}
         fileName={store.dirtyCloseFileName}

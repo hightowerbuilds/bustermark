@@ -1,3 +1,4 @@
+import { radioGroup } from "../lib/a11y";
 import { For, Show, createResource, createSignal } from "solid-js";
 import { useBuster } from "../lib/buster-context";
 import { backgroundThumbnail } from "../lib/background-thumbnails";
@@ -36,7 +37,7 @@ export default function BackgroundGallery() {
     <section aria-label="Backgrounds" class="bg-gallery">
       <h2 class="settings-section-title">Backgrounds</h2>
       <p class="settings-section-description">Shader backgrounds drawn behind your notes. Ask the Language Model for one, such as "a slow violet aurora".</p>
-      <div class="bg-grid" role="radiogroup" aria-label="Note background">
+      <div class="bg-grid" ref={radioGroup} role="radiogroup" aria-label="Note background">
         <div class="bg-card" classList={{ "bg-card-selected": !state.selected }}>
           <button type="button" role="radio" aria-checked={!state.selected} class="bg-card-pick" onClick={() => void run(() => backgrounds.select(null))}>
             <span class="bg-thumb bg-thumb-none" />

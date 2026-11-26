@@ -9,6 +9,7 @@
 import { UI_FONT_FAMILY } from "../lib/fonts";
 
 import { Component, createSignal, Show, For, createEffect, onCleanup } from "solid-js";
+import { uiScale } from "../lib/ui-scale";
 import CanvasChrome, { CHROME_FONT, CHROME_MONO, type HitRegion, type PaintFn } from "./canvas-chrome";
 import { useBuster } from "../lib/buster-context";
 import type { Tab } from "../lib/tab-types";
@@ -283,7 +284,7 @@ const CanvasTabBar: Component<CanvasTabBarProps> = (props) => {
         for (let i = 0; i < tabRects.length; i++) {
           const r = tabRects[i];
           const screenX = r.x - scroll;
-          if (ev.clientX - left >= screenX && ev.clientX - left <= screenX + r.w) {
+          if ((ev.clientX - left) / uiScale() >= screenX && (ev.clientX - left) / uiScale() <= screenX + r.w) {
             setDropIdx(i);
             break;
           }
@@ -354,7 +355,7 @@ const CanvasTabBar: Component<CanvasTabBarProps> = (props) => {
     // Find which tab was right-clicked using cached rects
     const scroll = scrollX();
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    const cx = e.clientX - rect.left;
+    const cx = (e.clientX - rect.left) / uiScale();
     for (let i = 0; i < tabRects.length; i++) {
       const r = tabRects[i];
       const screenX = r.x - scroll;
@@ -422,17 +423,17 @@ const CanvasTabBar: Component<CanvasTabBarProps> = (props) => {
                 value={tab?.name ?? ""}
                 style={{
                   position: "absolute",
-                  left: `${editing().x}px`,
+                  left: `${editing().x * uiScale()}px`,
                   top: "0",
-                  width: `${editing().w}px`,
-                  height: `${BAR_H}px`,
+                  width: `${editing().w * uiScale()}px`,
+                  height: `${BAR_H * uiScale()}px`,
                   background: store.palette.editorBg,
                   color: store.palette.text,
                   border: "none",
                   "border-bottom": `2px solid ${store.palette.accent}`,
-                  "font-size": "13px",
+                  "font-size": `${13 * uiScale()}px`,
                   "font-family": UI_FONT_FAMILY,
-                  "line-height": `${BAR_H}px`,
+                  "line-height": `${BAR_H * uiScale()}px`,
                   padding: "0",
                   margin: "0",
                   outline: "none",

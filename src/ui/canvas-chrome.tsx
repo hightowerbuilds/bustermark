@@ -9,6 +9,7 @@
  *   - Automatic repaint via SolidJS createEffect
  */
 
+import { uiScale } from "../lib/ui-scale";
 import { UI_FONT_FAMILY } from "../lib/fonts";
 
 import { Component, createSignal, createEffect, onMount, onCleanup, type JSX } from "solid-js";
@@ -92,7 +93,8 @@ const CanvasChrome: Component<CanvasChromeProps> = (props) => {
     fontReady();
 
     const w = width();
-    const h = props.height;
+    const scale = uiScale();
+    const h = props.height * scale;
     if (w <= 0 || h <= 0) return;
 
     const dpr = window.devicePixelRatio || 1;
@@ -103,19 +105,19 @@ const CanvasChrome: Component<CanvasChromeProps> = (props) => {
 
     const ctx = canvasRef.getContext("2d", { alpha: false })!;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.scale(dpr, dpr);
+    ctx.scale(dpr * scale, dpr * scale);
     ctx.globalAlpha = 1;
     ctx.clearRect(0, 0, w, h);
 
-    regions = props.paint(ctx, w, h, hovered());
+    regions = props.paint(ctx, w / scale, props.height, hovered());
   });
 
   // ── Hit testing ──────────────────────────────────────────────────
 
   function hitTest(clientX: number, clientY: number): HitRegion | null {
     const rect = canvasRef.getBoundingClientRect();
-    const x = clientX - rect.left;
-    const y = clientY - rect.top;
+    const x = (clientX - rect.left) / uiScale();
+    const y = (clientY - rect.top) / uiScale();
     // Walk in reverse so later (top-most) regions win
     for (let i = regions.length - 1; i >= 0; i--) {
       const r = regions[i];
@@ -163,7 +165,7 @@ const CanvasChrome: Component<CanvasChromeProps> = (props) => {
     <div
       ref={(el) => { containerRef = el; }}
       class={props.class}
-      style={{ height: `${props.height}px`, overflow: "hidden", position: "relative", ...props.style }}
+      style={{ height: `${props.height * uiScale()}px`, overflow: "hidden", position: "relative", ...props.style }}
       onMouseMove={handleMouseMove}
       onClick={handleClick}
       onDblClick={handleDblClick}

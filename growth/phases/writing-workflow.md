@@ -1,3 +1,5 @@
+> 2026-11-26: app-provided read-aloud was removed at the owner’s request. Earlier references to selected-text speech below are historical.
+
 # BusterMark — first writing workflow
 
 Phase 0 implementation brief, September 20, 2026. These decisions define the

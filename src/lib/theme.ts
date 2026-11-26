@@ -160,7 +160,7 @@ export function generatePalette(hue: number, fx: ThemeEffects): ThemePalette {
 
     text,
     textDim:         hslToHex(h, 20, 72),
-    textMuted:       hslToHex(h, 10, 40),
+    textMuted:       hslToHex(h, 10, 70),
 
     accent:          hslToHex(h, 80, 76),
     accent2:         hslToHex((h + 60) % 360, 70, 82),
@@ -232,7 +232,7 @@ export const CATPPUCCIN: ThemePalette = {
 
   text:      "#e2e2e2",
   textDim:   "#a3a3a3",
-  textMuted: "#5c5c5c",
+  textMuted: "#ababab",
 
   accent:    "#89b4fa",
   accent2:   "#f5c2e7",
@@ -301,7 +301,7 @@ export const LIGHT_THEME: ThemePalette = {
 
   text:      "#3b3228",
   textDim:   "#5c5245",
-  textMuted: "#968c7e",
+  textMuted: "#5d5345",
 
   accent:    "#946b2d",
   accent2:   "#a65d8c",

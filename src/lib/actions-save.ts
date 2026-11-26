@@ -4,8 +4,7 @@ import type { EngineMap } from "./buster-context";
 import type { Tab } from "./tab-types";
 import type { EditorEngine } from "../editor/engine";
 import { basename } from "buster-path";
-import { writeFile, watchFile, unwatchFile } from "./ipc";
-import { writeTextFile } from "@tauri-apps/plugin-fs";
+import { writeFile, writeSelectedFile, watchFile, unwatchFile, resolveFilePath } from "./ipc";
 import { showError, showSuccess } from "./notify";
 import { setRefreshDir } from "../ui/SidebarTree";
 import { isNotesPath } from "./notes-storage";
@@ -24,7 +23,10 @@ export function createSaveActions(
 
   function queueSave(tabId: string, save: () => Promise<void>): Promise<void> {
     // Every caller waits for its own save, including edits made during an earlier write.
-    const pending = (savingTabs.get(tabId) ?? Promise.resolve()).catch(() => {}).then(save);
+    const pending = (savingTabs.get(tabId) ?? Promise.resolve()).catch(() => {}).then(async () => {
+      try { await save(); }
+      catch (error) { setStore("tabs", t => t.id === tabId, {saveState:"failed", saveError:error instanceof Error ? error.message : String(error)}); throw error; }
+    });
     savingTabs.set(tabId, pending);
     const cleanup = () => { if (savingTabs.get(tabId) === pending) savingTabs.delete(tabId); };
     void pending.then(cleanup, cleanup);
@@ -33,18 +35,25 @@ export function createSaveActions(
 
   async function writeFileSmart(path: string, content: string, mustExist = false): Promise<void> {
     const root = store.workspaceRoot;
-    if (isNotesPath(path, store.notesRoot) || (root && path.startsWith(root))) {
+    if (isNotesPath(path, store.notesRoot) || isNotesPath(path, root)) {
       await writeFile(path, content, mustExist);
     } else {
-      await writeTextFile(path, content);
+      await writeSelectedFile(path, content, mustExist);
     }
   }
 
   async function doSave(tab: Tab, engine: EditorEngine, savePath: string, options: { silent?: boolean } = {}): Promise<void> {
     const originalPath = tab.path;
+    const displayPath = savePath;
+    savePath = await resolveFilePath(savePath);
+    if (store.tabs.some(other => other.id !== tab.id && other.type === "file" && other.path === savePath)) {
+      throw new Error("That file is already open. Switch to its tab before saving.");
+    }
+    if (store.tabs.find(current => current.id === tab.id)?.path !== originalPath) return;
     if (!canSave(tab.id)) throw new Error("Resolve the external file change before saving.");
     const text = engine.getText();
     const savedRevision = engine.editSeq();
+    setStore("tabs", t => t.id === tab.id, {saveState:"saving", saveError:undefined});
     await writeFileSmart(savePath, text, savePath === tab.path && isNotesPath(savePath, store.notesRoot));
     // A concurrent rename/move/delete must not restore the old file identity.
     const currentTab = store.tabs.find(t => t.id === tab.id);
@@ -53,7 +62,7 @@ export function createSaveActions(
 
     const fileName = basename(savePath);
     setStore("tabs", store.tabs.map(t =>
-      t.id === tab.id ? { ...t, path: savePath, name: fileName, dirty: engine.dirty() } : t
+      t.id === tab.id ? { ...t, path: savePath, displayPath, name: fileName, dirty: engine.dirty(), saveState:"saved" as const, saveError:undefined } : t
     ));
 
     if (savePath !== originalPath) {
@@ -101,7 +110,7 @@ export function createSaveActions(
 
     try {
       await saveTab(tab.id);
-    } catch { showError("Failed to save"); }
+    } catch (error) { showError(`Failed to save: ${String(error)}`); }
   }
 
   async function handleSaveAs() {
@@ -120,7 +129,7 @@ export function createSaveActions(
         if (!chosen) return;
         await doSave(tab, engine, chosen);
       });
-    } catch { showError("Failed to save"); }
+    } catch (error) { showError(`Failed to save: ${String(error)}`); }
   }
 
   async function handleSync() {

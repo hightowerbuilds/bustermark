@@ -319,7 +319,7 @@ clamping. Font family continues to use the existing global editor setting.
 Per-heading fonts, paragraph spacing, arbitrary CSS, caret trails, and character
 entrance effects are outside the implemented catalog. Capability discovery makes
 that boundary explicit. Palette text contrast is protected, and paper limits
-vignette strength. Selection and speech highlights remain separate overlays.
+vignette strength. Selection highlights remain separate overlays.
 
 One preview can be active. It is not saved or added to appearance history; updating
 it requires its `previewId`. Cancel restores committed values. Apply with an
@@ -402,7 +402,7 @@ signed-in Claude Code CLI. No API key is used or stored:
 - `src/lib/assistant-tools.ts` turns each available command into a tool. Spaces
   become underscores (`format inspect` → `format_inspect`); input schemas pass
   through unchanged. Commands that drive human-facing panels or the clipboard
-  (`review`, `search`, `selection copy/paste/ai`), appearance and effects, speech,
+  (`review`, `search`, `selection copy/paste/ai`), appearance and effects,
   catalog/history commands, and `document create` (superseded by `note create`)
   are excluded, leaving about 28 writing tools. The list is snapshotted per
   conversation. Commands may set `confirm: false` when they only change the view
@@ -524,45 +524,9 @@ returned `revision`; `failed` and `canceled` match Rephrase, and
 on the word. Apply a grammar fix with `selection set {tabId, revision, range}`,
 then `selection replace` on the snapshot it returns.
 
-## macOS selected-text speech
+## Removed speech commands (2026-11-26)
 
-`selection voice` takes the captured selection target above and opens playback
-controls. It preserves the note's selection and does not start audio. List voices
-before choosing an installed voice identifier:
-
-```text
-speech voices list
-speech read {"target":{"tabId":"file_1","revision":3,"range":{"anchor":{"line":0,"col":0},"head":{"line":0,"col":5}},"text":"Hello"},"voiceId":"<installed voice ID>","rate":0.5,"volume":1}
-speech status
-speech pause {"jobId":"<returned job ID>"}
-speech resume {"jobId":"<returned job ID>"}
-speech stop {"jobId":"<returned job ID>"}
-speech source {"jobId":"<returned job ID>"}
-```
-
-Read returns immediately with a job ID and `starting` state. Native lifecycle
-events report when playback actually starts, pauses, completes, stops, or fails.
-Only one passage plays at a time. Stop the current job before another Read.
-Requests are idempotent through the shared dispatcher; controls for an old job
-cannot retarget a newer job. Stop works during startup and ignores late callbacks.
-
-The source revision and UTF-16 range are checked before asynchronous startup and
-again before speech begins. Later editing does not change the captured audio
-text. Closing the source stops active speech, including pending startup. Word progress appears only in the playback preview and
-is suppressed when its source becomes stale. Speech never edits the document or
-changes its cursor/selection. `speech source {}` focuses the prepared passage or
-active job without moving the caret.
-
-This increment reads plain selected text as written, up to 32 KiB UTF-8, through
-Apple AVSpeechSynthesizer. Voice metadata includes stable ID, name, language, and
-native quality. Rate uses Apple's normalized 0.1–1 range (default 0.5); volume is
-0–1. The UI retains the last voice/rate/volume locally, but not passage text or
-playback jobs. Missing voices require a new explicit choice. Refresh voices after
-managing downloads in macOS Accessibility settings. No cloud fallback occurs.
-
-Whole-document/paragraph/cursor reading, source-editor speech overlays, audio
-export, reusable presets, non-Apple engines, and generic job subscriptions remain
-planned. Non-macOS builds report that Apple speech is unavailable.
+The owner removed app-provided narration. `selection voice` and all `speech` commands, playback controls, native synthesis and voice discovery have been removed. BusterMark does not enable macOS VoiceOver. Historical voice plans do not describe current functionality.
 
 ## Contract
 
@@ -595,8 +559,7 @@ Register a feature's schema and handler in the catalog and delegate to its ownin
 application service. Validate stable target IDs before mutation. Test that UI and
 AI invocation reach the same behavior, including failure cases and repeated
 requests. Writing review jobs now implement cancellation and revision-checked
-edits. Selected-text speech now has its own lifecycle controls. General job/event
-subscriptions and additional speech scopes remain planned.
+edits. Speech and playback controls have been removed. General job/event subscriptions are not implemented.
 
 ### Saved conversations
 

@@ -3,7 +3,7 @@ import type { BusterStoreState } from "./store-types";
 import type { Tab } from "./tab-types";
 import { basename } from "buster-path";
 import { isImageFile } from "./tab-types";
-import { readFile, watchFile } from "./ipc";
+import { readFile, watchFile, resolveFilePath } from "./ipc";
 import { showError } from "./notify";
 
 export function createFileActions(
@@ -33,10 +33,14 @@ export function createFileActions(
     if (existing) { if (activate) switchToTab(existing.id); return existing.id; }
 
     if (isImageFile(path)) {
+      const displayPath = path;
+      try { path = await resolveFilePath(path); } catch (error) { showError(`Could not open image: ${String(error)}`); return; }
+      const opened = store.tabs.find(t => t.path === path && t.type === "image");
+      if (opened) { if (activate) switchToTab(opened.id); return opened.id; }
       setStore("fileTabCounter", c => c + 1);
       const tabId = `file_${store.fileTabCounter}`;
       const fileName = basename(path);
-      const newTab: Tab = { id: tabId, name: fileName, path, dirty: false, type: "image" };
+      const newTab: Tab = { id: tabId, name: fileName, path, displayPath, dirty: false, type: "image" };
       setStore("tabs", [...store.tabs, newTab]);
       if (activate) switchToTab(tabId);
       addRecentFile(path, fileName);
@@ -51,7 +55,7 @@ export function createFileActions(
       if (opened) { if (activate) switchToTab(opened.id); return opened.id; }
       setStore("fileTabCounter", c => c + 1);
       const tabId = `file_${store.fileTabCounter}`;
-      const newTab: Tab = { id: tabId, name: fileName, path: filePath, dirty: false, type: "file" };
+      const newTab: Tab = { id: tabId, name: fileName, path: filePath, displayPath: path, dirty: false, type: "file" };
 
       setStore("fileTexts", tabId, content);
       setStore("tabs", [...store.tabs, newTab]);

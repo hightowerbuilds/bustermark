@@ -1,4 +1,4 @@
-import { Component, createSignal, createEffect, on, For, Show } from "solid-js";
+import { Component, createSignal, createEffect, on, onCleanup, For, Show } from "solid-js";
 import { listWorkspaceFiles, workspaceSearch } from "../lib/ipc";
 import type { WorkspaceFile, WorkspaceSearchResult } from "../lib/ipc";
 import { registry, type Command } from "../lib/command-registry";
@@ -9,7 +9,10 @@ interface CommandPaletteProps {
   visible: boolean;
   workspaceRoot: string | null;
   onClose: () => void;
-  onFileSelect: (path: string) => Promise<void> | void;
+  onFileSelect: (path: string) => Promise<boolean | void> | void;
+  notesRoot?: string | null;
+  liveNotes?: () => Array<{tabId: string; path: string; name: string; text: string; active: boolean}>;
+  onTabSelect?: (id: string) => void;
   onGoToLine?: (line: number, col: number) => void;
   initialQuery?: string;
   recentFiles?: { path: string; name: string }[];
@@ -55,7 +58,7 @@ const CommandPalette: Component<CommandPaletteProps> = (props) => {
   const [selectedIdx, setSelectedIdx] = createSignal(0);
   const [isCommand, setIsCommand] = createSignal(false);
   const [isSearchMode, setIsSearchMode] = createSignal(false);
-  const [searchResults, setSearchResults] = createSignal<WorkspaceSearchResult[]>([]);
+  const [searchResults, setSearchResults] = createSignal<Array<WorkspaceSearchResult & {tabId?: string}>>([]);
   const [isLineMode, setIsLineMode] = createSignal(false);
   const [filteredCommands, setFilteredCommands] = createSignal<Command[]>([]);
   const [searching, setSearching] = createSignal(false);
@@ -64,105 +67,85 @@ const CommandPalette: Component<CommandPaletteProps> = (props) => {
 
   const trap = createFocusTrap(() => paletteRef, () => props.onClose());
 
-  // Load workspace files when opened
-  createEffect(
-    on(
-      () => props.visible,
-      async (visible) => {
-        if (visible) {
-          const initial = props.initialQuery ?? "";
-          setQuery(initial);
-          setSelectedIdx(0);
-          setIsCommand(false);
-          setIsSearchMode(false);
-          setIsLineMode(initial.startsWith(":"));
-          setSearchResults([]);
-          setFilteredCommands(registry.getAll());
-          trap.activate();
-          requestAnimationFrame(() => inputRef?.focus());
+  const [scope, setScope] = createSignal("workspace");
+  const [limit, setLimit] = createSignal(200);
+  const [error, setError] = createSignal("");
+  const [summary, setSummary] = createSignal("");
+  const [truncated, setTruncated] = createSignal(false);
+  const [opening, setOpening] = createSignal(false);
+  let instance = 0, request = 0;
+  onCleanup(() => { instance++; request++; if (searchDebounceTimer) clearTimeout(searchDebounceTimer); });
+  createEffect(on(() => [props.visible, props.workspaceRoot] as const, ([visible, root]) => {
+    const ticket = ++instance;
+    request++;
+    setFiles([]); setError("");
+    if (!visible) { trap.deactivate(); return; }
+    setQuery(props.initialQuery ?? ""); setLimit(200); setSelectedIdx(0);
+    trap.activate(); requestAnimationFrame(() => { if (ticket === instance && props.visible) inputRef?.focus(); });
+    if (root) void listWorkspaceFiles(root).then(result => {
+      if (ticket === instance && props.visible) setFiles(result);
+    }, err => { if (ticket === instance && props.visible) setError(`Could not list files: ${String(err)}`); });
+  }));
 
-          if (props.workspaceRoot) {
-            try {
-              const result = await listWorkspaceFiles(props.workspaceRoot);
-              setFiles(result);
-              setFiltered(result.slice(0, 50));
-            } catch {}
-          }
-        }
-      }
-    )
-  );
-
-  // Filter as user types
-  createEffect(
-    on(query, async (q) => {
-      if (q.startsWith(":")) {
-        setIsLineMode(true);
-        setIsCommand(false);
-        setIsSearchMode(false);
-        setSelectedIdx(0);
-        return;
-      }
-
-      setIsLineMode(false);
-
-      if (q.startsWith("#")) {
-        setIsSearchMode(true);
-        setIsCommand(false);
-        setSelectedIdx(0);
-
-        const searchQuery = q.slice(1).trim();
-        if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
-
-        if (!searchQuery) {
-          setSearchResults([]);
-          setSearching(false);
-          return;
-        }
-
-        setSearching(true);
-        searchDebounceTimer = setTimeout(async () => {
-          if (props.workspaceRoot) {
-            try {
-              const results = await workspaceSearch(props.workspaceRoot, searchQuery);
-              setSearchResults(results);
-            } catch {
-              setSearchResults([]);
+  createEffect(() => {
+    const q = query(), root = scope() === "notes" ? props.notesRoot : props.workspaceRoot;
+    const mode = scope(), count = limit(), fileList = files(), visible = props.visible;
+    const ticket = ++request, openInstance = instance;
+    if (searchDebounceTimer) clearTimeout(searchDebounceTimer);
+    setSearching(false); setSearchResults([]); setSummary(""); setTruncated(false); setSelectedIdx(0);
+    setIsLineMode(q.startsWith(":")); setIsSearchMode(q.startsWith("#")); setIsCommand(q.startsWith(">"));
+    if (!visible) return;
+    if (q.startsWith(":")) return;
+    if (q.startsWith("#")) {
+      const phrase = q.slice(1).trim();
+      if (!phrase) return;
+      setSearching(true);
+      const current = () => ticket === request && openInstance === instance && props.visible;
+      searchDebounceTimer = setTimeout(async () => {
+        try {
+          const live = (props.liveNotes?.() ?? []).filter(note => mode === "current" ? note.active : mode === "open" ? true : !!root && note.path.startsWith(root.replace(/\/+$/, "") + "/"));
+          const hits: Array<WorkspaceSearchResult & {tabId?: string}> = [];
+          const pattern = new RegExp(phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "iu");
+          let clipped = false, remaining = 2_000_000;
+          for (const note of live) {
+            const text = note.text.slice(0, Math.max(0, remaining)); remaining -= text.length;
+            clipped ||= text.length < note.text.length;
+            for (const [line, content] of text.split("\n").entries()) {
+              const found = pattern.exec(content); if (!found) continue;
+              if (hits.length >= count) { clipped = true; break; }
+              hits.push({tabId: note.tabId, path: note.path, relative_path: note.name, line_number: line, col: found.index, line_content: content});
             }
           }
-          setSearching(false);
-        }, 300);
-        return;
-      }
+          let skipped = 0, scanned = 0;
+          if (mode === "notes" || mode === "workspace") {
+            if (!root) throw new Error(`Choose a ${mode === "notes" ? "Notes" : "workspace"} folder first.`);
+            const response = await workspaceSearch(root, phrase, count, live.map(note => note.path));
+            hits.push(...response.results); skipped = response.skipped_files; scanned = response.scanned_files; clipped ||= response.truncated;
+          }
+          if (!current()) return;
+          setError(""); setSearchResults(hits.slice(0, count)); setTruncated(clipped || hits.length > count);
+          setSummary(`${Math.min(hits.length, count)} matches · ${live.length} live notes (including unsaved text) · ${scanned} saved files · ${skipped} skipped (large, binary or unreadable). Hidden and ignored files are excluded.`);
+        } catch (err) { if (current()) setError(String(err)); }
+        finally { if (current()) setSearching(false); }
+      }, 250);
+      return;
+    }
+    if (q.startsWith(">")) { setFilteredCommands(registry.search(q.slice(1).trim())); return; }
+    setFiltered(q ? fileList.map(file => ({file, score:fuzzyMatch(q,file.relative_path)})).filter(item => item.score > 0).sort((a,b) => b.score-a.score).slice(0,50).map(item => item.file) : fileList.slice(0,50));
+  });
 
-      setIsSearchMode(false);
-
-      if (q.startsWith(">")) {
-        setIsCommand(true);
-        const cmdQuery = q.slice(1).trim();
-        setFiltered([]);
-        setSelectedIdx(0);
-        setFilteredCommands(registry.search(cmdQuery));
-        return;
-      }
-
-      setIsCommand(false);
-      setSelectedIdx(0);
-
-      if (!q) {
-        setFiltered(files().slice(0, 50));
-        return;
-      }
-
-      const scored = files()
-        .map((f) => ({ file: f, score: fuzzyMatch(q, f.relative_path) }))
-        .filter((x) => x.score > 0)
-        .sort((a, b) => b.score - a.score)
-        .slice(0, 50);
-
-      setFiltered(scored.map((x) => x.file));
-    })
-  );
+  async function openResult(result: WorkspaceSearchResult & {tabId?: string}) {
+    if (opening()) return;
+    const ticket = instance;
+    setOpening(true); setError("");
+    try {
+      if (result.tabId) props.onTabSelect?.(result.tabId);
+      else if (await props.onFileSelect(result.path) === false) throw new Error("The file could not be opened. The current note was kept.");
+      if (ticket !== instance || !props.visible) return;
+      props.onGoToLine?.(result.line_number, result.col); props.onClose();
+    } catch (err) { if (ticket === instance) setError(String(err)); }
+    finally { setOpening(false); }
+  }
 
   function resultCount(): number {
     if (isSearchMode()) return searchResults().length;
@@ -200,9 +183,7 @@ const CommandPalette: Component<CommandPaletteProps> = (props) => {
       if (isSearchMode()) {
         const result = searchResults()[selectedIdx()];
         if (result) {
-          await props.onFileSelect(result.path);
-          props.onGoToLine?.(result.line_number, result.col);
-          props.onClose();
+          await openResult(result);
         }
       } else if (isLineMode()) {
         const target = query().slice(1).trim();
@@ -252,10 +233,15 @@ const CommandPalette: Component<CommandPaletteProps> = (props) => {
       style={{ display: props.visible ? "flex" : "none" }}
       onClick={handleBackdropClick}
     >
-      <div ref={paletteRef} class="palette" onKeyDown={handleKeyDown}>
+      <div ref={paletteRef} class="palette" role="dialog" aria-modal="true" aria-label="Search and commands" aria-busy={opening()} onKeyDown={handleKeyDown}>
+        <Show when={isSearchMode()}><label class="palette-scope">Search scope <select value={scope()} onChange={e => {setScope(e.currentTarget.value);setLimit(200);}}><option value="current">Current note</option><option value="open">Open notes</option><option value="notes">Notes folder</option><option value="workspace">Workspace</option></select></label></Show>
+        <Show when={error()}><p role="alert" class="palette-empty">{error()}</p></Show>
+        <Show when={summary()}><p role="status" class="palette-empty">{summary()}</p></Show>
+        <Show when={truncated()}><p class="palette-empty">Results limited. Narrow your phrase.<Show when={limit() < 1000}><button onClick={() => setLimit(1000)}>Show up to 1,000</button></Show></p></Show>
         <input
           ref={inputRef}
           class="palette-input"
+          aria-label="Search files, content, commands or line number"
           type="text"
           placeholder={isSearchMode() ? "Search file contents..." : isLineMode() ? "Go to line[:column]..." : props.workspaceRoot ? "Search files by name... (: line, # content, > commands)" : "Open a folder first (: line, > commands)"}
           value={query()}
@@ -272,15 +258,11 @@ const CommandPalette: Component<CommandPaletteProps> = (props) => {
                 return (
                   <div
                     class={`palette-item ${idx() === selectedIdx() ? "palette-item-active" : ""}`}
-                    onClick={() => {
-                      props.onFileSelect(result.path);
-                      props.onGoToLine?.(result.line_number, result.col);
-                      props.onClose();
-                    }}
+                    onClick={() => void openResult(result)}
                   >
                     <span class="palette-item-icon">~</span>
                     <div style={{ "min-width": "0", flex: "1" }}>
-                      <div class="palette-item-name">{fileName}:{result.line_number} — {truncated}</div>
+                      <div class="palette-item-name">{fileName || result.relative_path}:{result.line_number + 1} — {truncated}</div>
                       <div class="palette-item-path">{result.relative_path}</div>
                     </div>
                   </div>

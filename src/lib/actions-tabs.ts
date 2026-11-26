@@ -8,7 +8,7 @@ import type { Tab } from "./tab-types";
 import type { DirtyCloseResult } from "../ui/DirtyCloseDialog";
 import type { ExternalChangeResult } from "../ui/ExternalChangeDialog";
 import { basename } from "buster-path";
-import { createFile, unwatchFile, watchFile } from "./ipc";
+import { createFile, unwatchFile, watchFile, resolveFilePath } from "./ipc";
 import { showInfo, showError } from "./notify";
 import { setRefreshDir } from "../ui/SidebarTree";
 import { isNotesPath } from "./notes-storage";
@@ -193,6 +193,12 @@ export function createTabActions(
             const chosen = await save({ title: "Save File", defaultPath: tab.name });
             if (!chosen) return;
             savePath = chosen;
+          }
+          if (savePath !== originalPath) {
+            savePath = await resolveFilePath(savePath);
+            if (store.tabs.some(other => other.id !== tabId && other.path === savePath)) {
+              showError("That file is already open; the draft remains open."); return;
+            }
           }
           if (!canSave(tabId)) { showError("Resolve the external file change before saving."); return; }
           try { await writeFileSmart(savePath, text, savePath === originalPath && isNotesPath(savePath, store.notesRoot)); }

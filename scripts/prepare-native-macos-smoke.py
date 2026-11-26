@@ -8,6 +8,7 @@ import uuid
 
 parser = argparse.ArgumentParser()
 parser.add_argument("kind", choices=["print", "split", "spread", "assistant", "scheme", "command-bar", "attachments", "vision", "phase3", "printer"])
+parser.add_argument("--range-copies", action="store_true", help="printer check: two copies of pages 2–3")
 parser.add_argument("--only", choices=["courier", "polish", "emphasis"], help="run a single section of the spread smoke test")
 args = parser.parse_args()
 root = Path(__file__).resolve().parent.parent
@@ -17,6 +18,7 @@ harness = f"native-macos-{args.kind}-smoke.js"
 shutil.copy2(root / "scripts" / harness, dist / harness)
 index = dist / "index.html"
 only = f'<script>window.__SMOKE_ONLY__ = "{args.only}";</script>' if args.only else ""
+if args.range_copies: only += "<script>window.__SMOKE_RANGE_COPIES__ = true;</script>"
 index.write_text(index.read_text().replace("</body>", f'{only}<script src="/{harness}"></script></body>'))
 # Tauri internals are read-only. Route only this disposable bundle through the
 # harness fixture; the normal app never includes the hook or harness.
@@ -79,6 +81,10 @@ if args.kind == "printer":
         "## Formatting\n\nThis line has **bold**, *italic*, and `a code span`.\n\n"
         "- A first list item\n- \u201cCurly quotes\u201d \u2014 and an em dash\n- Caf\u00e9, d\u00e9j\u00e0 vu, na\u00efve, \u00c5ngstr\u00f6m, \u6771\u4eac\n\n"
         "1. Numbered one\n2. Numbered two\n\n> A quoted line.\n\nPRINT END MARKER\n")
+if args.kind == "printer" and args.range_copies:
+    (notes / "Printer-check.md").write_text("# Printer range and copies check\n\n" + "\n\n".join(
+        f"Paragraph {i}: The quick brown fox jumps over the lazy dog. Café, déjà vu. This checks selected pages and two collated copies from the captured preview."
+        for i in range(1, 101)) + "\n\nPRINT END MARKER\n")
 if args.kind == "vision":
     # A swatch whose color the model can only name by looking, and two notes for phrase search.
     import random

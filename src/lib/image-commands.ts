@@ -43,6 +43,8 @@ function bytesOf(base64: string): Uint8Array {
  * `reencode` forces JPEG even for a small image, for formats the models don't take (HEIC).
  */
 export async function shrinkImage(image: FetchedImage, maxEdge = MAX_IMAGE_EDGE, reencode = false): Promise<ShrunkImage> {
+  // Inspect dimensions without decoding pixels first (including HEIC via ImageIO).
+  await invoke<[number, number]>("image_dimensions", {data: image.data});
   let bitmap: ImageBitmap;
   try { bitmap = await createImageBitmap(new Blob([bytesOf(image.data)], { type: image.mimeType })); }
   catch { throw new CommandFailure("IMAGE_UNREADABLE", "The image could not be decoded."); }

@@ -7,6 +7,7 @@ import { logWarn } from "./notify";
 export function createSessionActions(
   store: BusterStoreState,
   engines: EngineMap,
+  report: (error: string | null) => void = () => {},
 ) {
   let restoreReady = false;
 
@@ -31,8 +32,9 @@ export function createSessionActions(
       if (strict) throw new Error("Session recovery has not completed; existing recovery data is preserved.");
       return;
     }
-    try { await persistSession(buildSnapshot()); }
+    try { await persistSession(buildSnapshot()); report(null); }
     catch (e) {
+      report(`Recovery backup failed: ${String(e)}. Keep the app open and retry, or export your drafts.`);
       if (strict) throw e;
       logWarn("Session save failed", e);
     }

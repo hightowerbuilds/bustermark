@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { findKeybindingConflicts, normalizeHotkey } from "./keybinding-conflicts";
 
 describe("normalizeHotkey", () => {
@@ -6,9 +6,13 @@ describe("normalizeHotkey", () => {
     expect(normalizeHotkey("Shift+Mod+F")).toBe("Mod+Shift+f");
   });
 
-  it("treats platform control aliases as Mod", () => {
+  it("distinguishes Control from Command on Mac and aliases Control elsewhere", () => {
+    vi.stubGlobal("navigator", {platform: "MacIntel"});
+    expect(normalizeHotkey("Ctrl+Shift+p")).toBe("Ctrl+Shift+p");
+    vi.stubGlobal("navigator", {platform: "Linux"});
     expect(normalizeHotkey("Ctrl+Shift+p")).toBe("Mod+Shift+p");
     expect(normalizeHotkey("Cmd+Shift+p")).toBe("Mod+Shift+p");
+    vi.unstubAllGlobals();
   });
 
   it("normalizes two-step chords", () => {

@@ -1,6 +1,7 @@
 // Dedicated, script-free WebKit document. Never print the app's UI webview.
 #import <AppKit/AppKit.h>
 #import <WebKit/WebKit.h>
+#import <PDFKit/PDFKit.h>
 #import <ApplicationServices/ApplicationServices.h>
 
 typedef void (*BMPrintCallback)(const char *json);
@@ -16,6 +17,7 @@ static char *BMPrintJSON(id value) {
 @property(nonatomic, strong) WKWebView *webView;
 @property(nonatomic, strong) NSWindow *window;
 @property(nonatomic, strong) NSPrintOperation *operation;
+@property(nonatomic, strong) PDFDocument *pdf;
 @property(nonatomic, strong) NSDictionary *request;
 @property(nonatomic, assign) BMPrintCallback callback;
 @property(nonatomic, assign) BOOL started;
@@ -89,6 +91,7 @@ static BMPrintJob *activeJob;
         info.dictionary[NSPrintLastPage] = options[@"lastPage"];
     }
     NSString *sides = options[@"duplex"];
+    if (!pdf && ![sides isEqualToString:@"one-sided"] && ![info.printer stringForKey:@"DefaultDuplex" inTable:@"PPD"]) { [self finish:@"This printer does not advertise automatic double-sided printing. Choose Single-sided."]; return; }
     PMDuplexMode duplex = [sides isEqualToString:@"two-sided-long-edge"] ? kPMDuplexNoTumble
         : [sides isEqualToString:@"two-sided-short-edge"] ? kPMDuplexTumble : kPMDuplexNone;
     if (PMSetDuplex((PMPrintSettings)info.PMPrintSettings, duplex) != noErr) {
@@ -97,7 +100,23 @@ static BMPrintJob *activeJob;
     [info updateFromPMPrintSettings];
     [self.window setContentSize:NSMakeSize(MAX(100, info.paperSize.width - 72), MAX(100, info.paperSize.height - 72))];
     if (@available(macOS 11.0, *)) {
-        self.operation = [webView printOperationWithPrintInfo:info];
+        NSString *preview = self.request[@"previewPath"];
+        if ([preview isKindOfClass:[NSString class]]) {
+            self.pdf = [[PDFDocument alloc] initWithURL:[NSURL fileURLWithPath:preview]];
+            if (!self.pdf || self.pdf.pageCount == 0) { [self finish:@"The captured preview is unavailable."]; return; }
+            if (!allPages && [options[@"lastPage"] unsignedIntegerValue] > self.pdf.pageCount) { [self finish:@"The page range exceeds this document."]; return; }
+            if (pdf) {
+                PDFDocument *output = self.pdf;
+                if (!allPages) {
+                    output = [PDFDocument new];
+                    for (NSUInteger i=[options[@"firstPage"] unsignedIntegerValue]-1;i<[options[@"lastPage"] unsignedIntegerValue];i++) [output insertPage:[self.pdf pageAtIndex:i] atIndex:output.pageCount];
+                }
+                BOOL ok=[output writeToURL:[NSURL fileURLWithPath:self.request[@"pdfPath"]]];
+                [self finish:ok ? nil : @"The captured PDF could not be saved."]; return;
+            }
+            info.topMargin=info.bottomMargin=info.leftMargin=info.rightMargin=0;
+            self.operation=[self.pdf printOperationForPrintInfo:info scalingMode:kPDFPrintPageScaleNone autoRotate:NO];
+        } else self.operation = [webView printOperationWithPrintInfo:info];
         self.operation.jobTitle = self.request[@"title"];
         self.operation.showsPrintPanel = NO; // The BusterMark modal already confirmed this job.
         self.operation.showsProgressPanel = NO;
@@ -115,7 +134,7 @@ char *bm_print_printers(void) {
         NSMutableArray *printers = [NSMutableArray array];
         NSString *defaultName = [NSPrintInfo sharedPrintInfo].printer.name;
         for (NSString *name in [NSPrinter printerNames]) {
-            [printers addObject:@{@"id": name, @"name": name, @"isDefault": @([name isEqualToString:defaultName])}];
+            [printers addObject:@{@"id": name, @"name": name, @"isDefault": @([name isEqualToString:defaultName]), @"supportsDuplex": ([[NSPrinter printerWithName:name] stringForKey:@"DefaultDuplex" inTable:@"PPD"] ? @YES : @NO)}];
         }
         return BMPrintJSON(printers);
     }
@@ -158,3 +177,16 @@ char *bm_print_start(const char *requestJSON, BMPrintCallback callback) {
     }
 }
 void bm_print_free(char *value) { free(value); }
+
+char *bm_pdf_preview(const char *path, unsigned int pageNumber) {
+    @autoreleasepool {
+        PDFDocument *document=[[PDFDocument alloc] initWithURL:[NSURL fileURLWithPath:[NSString stringWithUTF8String:path]]];
+        if (!document || pageNumber<1 || pageNumber>document.pageCount || document.pageCount>10000) return BMPrintJSON(@{@"error":@"This preview page is unavailable."});
+        PDFPage *page=[document pageAtIndex:pageNumber-1];
+        NSImage *image=[page thumbnailOfSize:NSMakeSize(850,1100) forBox:kPDFDisplayBoxMediaBox];
+        NSBitmapImageRep *bitmap=[[NSBitmapImageRep alloc] initWithData:image.TIFFRepresentation];
+        NSData *png=[bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+        if (!png) return BMPrintJSON(@{@"error":@"Could not render the preview page."});
+        return BMPrintJSON(@{@"pageCount":@(document.pageCount),@"image":[@"data:image/png;base64," stringByAppendingString:[png base64EncodedStringWithOptions:0]]});
+    }
+}

@@ -6,11 +6,11 @@ import type { BusterStoreState } from "./store-types";
 import type { EngineMap } from "./buster-context";
 import { watchFile, unwatchFile } from "./ipc";
 import { save } from "@tauri-apps/plugin-dialog";
-import { writeTextFile } from "@tauri-apps/plugin-fs";
+import { writeSelectedFile as writeTextFile } from "./ipc";
 
 vi.mock("@tauri-apps/plugin-dialog", () => ({ save: vi.fn() }));
 vi.mock("@tauri-apps/plugin-fs", () => ({ writeTextFile: vi.fn(async () => {}) }));
-vi.mock("./ipc", () => ({ writeFile: vi.fn(), watchFile: vi.fn(async () => {}), unwatchFile: vi.fn(async () => {}) }));
+vi.mock("./ipc", () => ({ writeSelectedFile: vi.fn(async () => {}), resolveFilePath: vi.fn(async (path: string) => path), writeFile: vi.fn(), watchFile: vi.fn(async () => {}), unwatchFile: vi.fn(async () => {}) }));
 vi.mock("./notify", () => ({ showError: vi.fn(), showSuccess: vi.fn() }));
 vi.mock("../ui/SidebarTree", () => ({ setRefreshDir: vi.fn() }));
 
@@ -43,7 +43,7 @@ describe("writing document saves", () => {
     expect(reloaded.lineEnding()).toBe("LF");
     engine.undo();
     await actions.saveTab("file_1");
-    expect(writeTextFile).toHaveBeenLastCalledWith("/notes/Draft.md", original.replace(/\r\n/g, "\n"));
+    expect(writeTextFile).toHaveBeenLastCalledWith("/notes/Draft.md", original.replace(/\r\n/g, "\n"), false);
   });
   it("blocks saves for unresolved external changes and preserves the dirty buffer", async () => {
     const { engine, actions } = fixture(() => false);
@@ -61,7 +61,7 @@ describe("writing document saves", () => {
   it("preserves Markdown hard breaks and the final newline", async () => {
     const { engine, actions } = fixture();
     await actions.saveTab("file_1");
-    expect(writeTextFile).toHaveBeenCalledWith("/notes/Draft.md", "first line  \nsecond line\n");
+    expect(writeTextFile).toHaveBeenCalledWith("/notes/Draft.md", "first line  \nsecond line\n", false);
     expect(engine.getText()).toBe("first line  \nsecond line\n");
     expect(engine.dirty()).toBe(false);
   });
@@ -108,7 +108,7 @@ describe("writing document saves", () => {
     expect(writeTextFile).toHaveBeenCalledOnce();
     release();
     await Promise.all([first, second]);
-    expect(writeTextFile).toHaveBeenLastCalledWith("/notes/Draft.md", engine.getText());
+    expect(writeTextFile).toHaveBeenLastCalledWith("/notes/Draft.md", engine.getText(), false);
     expect(writeTextFile).toHaveBeenCalledTimes(2);
     expect(engine.dirty()).toBe(false);
   });
@@ -122,6 +122,20 @@ describe("writing document saves", () => {
     await second;
     expect(writeTextFile).toHaveBeenCalledTimes(2);
     expect(engine.dirty()).toBe(false);
+  });
+
+  it("reports saving, preserves a detailed failure, and clears it after retry", async () => {
+    let fail!: (error: Error) => void;
+    vi.mocked(writeTextFile).mockImplementationOnce(() => new Promise<void>((_, reject) => { fail = reject; }));
+    const { store, engine, actions } = fixture();
+    const pending = actions.saveTab("file_1");
+    const rejected = expect(pending).rejects.toThrow("disk quota exceeded");
+    await vi.waitFor(() => expect(store.tabs[0].saveState).toBe("saving"));
+    fail(new Error("disk quota exceeded")); await rejected;
+    expect(store.tabs[0]).toMatchObject({saveState:"failed",saveError:"disk quota exceeded",dirty:true});
+    expect(engine.dirty()).toBe(true);
+    await actions.saveTab("file_1");
+    expect(store.tabs[0]).toMatchObject({saveState:"saved",saveError:undefined,dirty:false});
   });
 
   it("moves file watcher ownership after Save As", async () => {

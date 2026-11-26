@@ -12,7 +12,7 @@ import { createFile, writeFile } from "./ipc";
 vi.mock("./focus-service", () => ({ focusTabPanel: vi.fn() }));
 vi.mock("./notify", () => ({ showError: vi.fn(), showInfo: vi.fn(), showSuccess: vi.fn() }));
 vi.mock("../ui/SidebarTree", () => ({ setRefreshDir: vi.fn() }));
-vi.mock("./ipc", () => ({ createFile: vi.fn(), watchFile: vi.fn(async () => {}),
+vi.mock("./ipc", () => ({ resolveFilePath: vi.fn(async (path: string) => path), createFile: vi.fn(), watchFile: vi.fn(async () => {}),
   writeFile: vi.fn(async () => {}) }));
 vi.mock("@tauri-apps/plugin-fs", () => ({ writeTextFile: vi.fn() }));
 

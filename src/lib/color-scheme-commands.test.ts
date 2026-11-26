@@ -8,7 +8,7 @@ import { CATPPUCCIN } from "./theme";
 
 const sepia = {
   background: "#f4ecd8", surface: "#e9dfc6", text: "#3a2e1f", textDim: "#5e4d36",
-  textMuted: "#8a7a62", accent: "#9a4f1c", accent2: "#5b6e3a", selection: "rgba(154, 79, 28, 0.3)",
+  textMuted: "#695b45", accent: "#9a4f1c", accent2: "#5b6e3a", selection: "rgba(154, 79, 28, 0.3)",
 };
 
 async function fixture() {
@@ -71,7 +71,7 @@ describe("color scheme commands", () => {
     await f.run("color scheme create", { name: "Sepia", prompt: "p", colors: sepia, apply: false });
     expect(await f.run("color scheme read", { id: "scheme-1" })).toMatchObject({ ok: true, data: { name: "Sepia", colors: sepia } });
 
-    const night = { ...sepia, background: "#1d1812", surface: "#2a231a", text: "#efe3cc", textDim: "#c9b99b", textMuted: "#8f8069", accent: "#e0a060", selection: "rgba(224, 160, 96, 0.3)" };
+    const night = { ...sepia, background: "#1d1812", surface: "#2a231a", text: "#efe3cc", textDim: "#c9b99b", textMuted: "#b9aa91", accent: "#e0a060", selection: "rgba(224, 160, 96, 0.3)" };
     expect(await f.run("color scheme update", { id: "scheme-1", colors: night, name: "Sepia night" })).toMatchObject({ ok: true, data: { name: "Sepia night" } });
     expect(f.schemes.byId("scheme-1")).toMatchObject({ prompt: "p", colors: { background: "#1d1812" } });
     expect(await f.run("color scheme update", { id: "missing", colors: night })).toMatchObject({ ok: false, error: { code: "NOT_FOUND" } });

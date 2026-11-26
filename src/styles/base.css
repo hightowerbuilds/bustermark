@@ -11,7 +11,7 @@
   --bg-surface2: #363636;
   --text: #e2e2e2;
   --text-dim: #a3a3a3;
-  --text-muted: #767676;
+  --text-muted: #ababab;
   --accent: #89b4fa;
   --accent2: #f5c2e7;
   --border: #1c1c1c;
@@ -67,8 +67,8 @@ button, input, select, textarea {
   display: flex;
   align-items: center;
   background: var(--bg-crust);
-  border-bottom: 1px solid var(--border);
-  height: 36px;
+  border-bottom: calc(1px * var(--ui-scale, 1)) solid var(--border);
+  height: calc(36px * var(--ui-scale, 1));
   flex-shrink: 0;
 }
 
@@ -88,7 +88,7 @@ button, input, select, textarea {
 
 /* Scrollbar */
 ::-webkit-scrollbar {
-  width: 8px;
+  width: calc(8px * var(--ui-scale, 1));
 }
 
 ::-webkit-scrollbar-track {
@@ -106,8 +106,8 @@ button, input, select, textarea {
 
 /* Accessibility: keyboard focus indicators */
 :focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
+  outline: calc(2px * var(--ui-scale, 1)) solid var(--accent);
+  outline-offset: calc(-2px * var(--ui-scale, 1));
 }
 
 /* Remove default focus ring for mouse/touch — only show for keyboard */
@@ -118,30 +118,30 @@ button, input, select, textarea {
 /* Accessibility: skip link — visible on focus, hidden otherwise */
 .skip-link {
   position: absolute;
-  top: -100px;
-  left: 8px;
+  top: calc(-100px * var(--ui-scale, 1));
+  left: calc(8px * var(--ui-scale, 1));
   z-index: 200;
   background: var(--accent);
   color: var(--bg-crust);
-  padding: 8px 16px;
-  font-size: 14px;
+  padding: calc(8px * var(--ui-scale, 1)) calc(16px * var(--ui-scale, 1));
+  font-size: calc(14px * var(--ui-scale, 1));
   font-family: inherit;
   text-decoration: none;
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  outline: calc(2px * var(--ui-scale, 1)) solid var(--accent);
+  outline-offset: calc(2px * var(--ui-scale, 1));
 }
 
 .skip-link:focus {
-  top: 8px;
+  top: calc(8px * var(--ui-scale, 1));
 }
 
 /* Accessibility: screen-reader-only content */
 .visually-hidden {
   position: absolute;
-  width: 1px;
-  height: 1px;
+  width: calc(1px * var(--ui-scale, 1));
+  height: calc(1px * var(--ui-scale, 1));
   padding: 0;
-  margin: -1px;
+  margin: calc(-1px * var(--ui-scale, 1));
   overflow: hidden;
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;
@@ -155,10 +155,10 @@ button, input, select, textarea {
 
 @keyframes quake {
   0%   { transform: translateX(0); }
-  20%  { transform: translateX(-3px); }
-  40%  { transform: translateX(3px); }
-  60%  { transform: translateX(-2px); }
-  80%  { transform: translateX(2px); }
+  20%  { transform: translateX(calc(-3px * var(--ui-scale, 1))); }
+  40%  { transform: translateX(calc(3px * var(--ui-scale, 1))); }
+  60%  { transform: translateX(calc(-2px * var(--ui-scale, 1))); }
+  80%  { transform: translateX(calc(2px * var(--ui-scale, 1))); }
   100% { transform: translateX(0); }
 }
 
@@ -170,9 +170,9 @@ button, input, select, textarea {
 
 .spinner {
   display: inline-block;
-  width: 12px;
-  height: 12px;
-  border: 2px solid var(--border);
+  width: calc(12px * var(--ui-scale, 1));
+  height: calc(12px * var(--ui-scale, 1));
+  border: calc(2px * var(--ui-scale, 1)) solid var(--border);
   border-top-color: var(--accent);
   border-radius: 50%;
   animation: spin 0.6s linear infinite;
@@ -181,18 +181,18 @@ button, input, select, textarea {
 }
 
 .spinner-sm {
-  width: 10px;
-  height: 10px;
-  border-width: 1.5px;
+  width: calc(10px * var(--ui-scale, 1));
+  height: calc(10px * var(--ui-scale, 1));
+  border-width: calc(1.5px * var(--ui-scale, 1));
 }
 
 /* Accessibility: live region for screen reader announcements */
 #a11y-live-region {
   position: absolute;
-  width: 1px;
-  height: 1px;
+  width: calc(1px * var(--ui-scale, 1));
+  height: calc(1px * var(--ui-scale, 1));
   padding: 0;
-  margin: -1px;
+  margin: calc(-1px * var(--ui-scale, 1));
   overflow: hidden;
   clip: rect(0, 0, 0, 0);
   white-space: nowrap;

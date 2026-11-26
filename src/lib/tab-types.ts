@@ -22,8 +22,13 @@ export function isImageFile(path: string): boolean {
 export interface Tab {
   id: string;
   name: string;
+  /** Canonical identity used for saves, deduplication and watcher events. */
   path: string;
+  /** Original location selected by the writer (may be a shortcut). */
+  displayPath?: string;
   dirty: boolean;
+  saveState?: "saving" | "saved" | "failed";
+  saveError?: string;
   type: TabType;
   /** Cursor used until a restored document's editor mounts. */
   restoredSelection?: { anchor: { line: number; col: number }; head: { line: number; col: number } } | null;

@@ -33,14 +33,15 @@ export function createAssistantWorkspace(deps: WorkspaceDeps) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let writes = Promise.resolve();
   let revision = 0;
+  const dirtyChats = new Map<string, number>();
   let disposed = false;
 
-  function changed() {
+  function changed(id = meta.activeId) {
     if (!meta.ready || disposed) return;
-    revision++; setMeta("dirty", true);
+    revision++; dirtyChats.set(id, revision); setMeta("dirty", true);
     if (meta.switching) return;
     // A throttle, not a debounce: long streamed replies still get checkpointed.
-    timer ??= setTimeout(() => { timer = undefined; if (!meta.switching) void flush().catch(() => {}); }, 300);
+    timer ??= setTimeout(() => { timer = undefined; if (!meta.switching) void flush().catch(() => {}); }, 2000);
   }
 
   function coreFor(id: string): AssistantService {
@@ -51,18 +52,18 @@ export function createAssistantWorkspace(deps: WorkspaceDeps) {
       disposeRoot = dispose;
       const core = createAssistant({ commands: deps.commands, transport: deps.transport(id), storage: deps.storage, id,
         initial: JSON.parse(JSON.stringify(record)) });
-      let previous = JSON.stringify(core.snapshot());
+      let firstRun = true;
       createEffect(() => {
-        const snapshot = core.snapshot();
-        const next = JSON.stringify(snapshot);
-        if (next === previous) return;
-        previous = next;
+        core.revision(); core.sessionId();
+        const running = core.state.running;
+        if (firstRun) { firstRun = false; return; }
         untrack(() => {
           const index = records.findIndex(chat => chat.id === id); if (index < 0) return;
-          const first = snapshot.entries.find(entry => entry.kind === "user");
           setRecords(index, "updatedAt", Date.now());
-          if (!records[index].titleEdited && first?.kind === "user") setRecords(index, "title", automaticChatTitle(snapshot.entries));
-          changed();
+          if (!records[index].titleEdited) setRecords(index, "title", automaticChatTitle(core.state.entries));
+          changed(id);
+          // Final output and stopped turns are saved promptly; streams checkpoint every 2s.
+          if (!running && !meta.switching) { clearTimeout(timer); timer = setTimeout(() => { timer = undefined; void flush().catch(() => {}); }, 300); }
         });
       });
       return core;
@@ -97,6 +98,7 @@ export function createAssistantWorkspace(deps: WorkspaceDeps) {
       if (disposed) return;
       if (archive?.chats.length) batch(() => { setRecords(archive.chats); setMeta("activeId", archive.activeId); });
       setMeta("ready", true);
+      for (const chat of records) dirtyChats.set(chat.id, revision);
       active();
     } catch (error) { setMeta("loadError", message(error)); }
   }
@@ -109,11 +111,18 @@ export function createAssistantWorkspace(deps: WorkspaceDeps) {
   async function flush() {
     clearTimeout(timer); timer = undefined;
     if (!meta.ready) throw new Error(meta.loadError || "Chat history is still loading.");
-    const archive = capture(), savedRevision = revision;
-    const pending = writes.catch(() => {}).then(() => deps.history.save(archive));
+    const savedRevision = revision;
+    const dirty = new Map(dirtyChats);
+    const checkpoint = deps.history.checkpoint;
+    // Unopened/unchanged conversations never cross the bridge on a stream checkpoint.
+    const changedRecords = checkpoint ? records.filter(chat => dirty.has(chat.id)).map(chat => ({ ...chat, ...(controllers.get(chat.id)?.core.snapshot() ?? {}) })) : [];
+    const archive = checkpoint ? undefined : capture();
+    const activeId = meta.activeId;
+    const pending = writes.catch(() => {}).then(() => checkpoint ? checkpoint({activeId, chats: changedRecords}) : deps.history.save(archive!));
     writes = pending;
     try {
       await pending;
+      for (const [id, version] of dirty) if (dirtyChats.get(id) === version) dirtyChats.delete(id);
       if (revision === savedRevision) setMeta({ dirty: false, saveError: "" });
     } catch (error) { setMeta("saveError", message(error)); throw error; }
   }
@@ -137,14 +146,14 @@ export function createAssistantWorkspace(deps: WorkspaceDeps) {
     if (!meta.ready || meta.switching) return;
     const current = active();
     const chat = seed(current.state.model, current.state.effort, current.state.provider);
-    setRecords(records.length, chat);
+    setRecords(records.length, chat); changed(chat.id);
     await switchChat(chat.id);
   }
   function renameChat(id: string, title: string) {
     const trimmed = title.trim();
     if (!meta.ready || !trimmed || trimmed.length > 120) return;
     const index = records.findIndex(chat => chat.id === id); if (index < 0) return;
-    setRecords(index, { title: trimmed, titleEdited: true }); changed();
+    setRecords(index, { title: trimmed, titleEdited: true }); changed(id);
   }
   async function deleteChat(id: string) {
     if (!meta.ready || meta.switching || !records.some(chat => chat.id === id)) return;
@@ -181,7 +190,7 @@ export function createAssistantWorkspace(deps: WorkspaceDeps) {
   return {
     state, ready, load, flush, prepareClose, dispose, newChat, switchChat, renameChat, deleteChat, matches,
     reset: newChat,
-    async send(text: string, attachments: ChatAttachment[] = []) { await ready; if (meta.ready && !meta.switching) { await active().send(text, attachments); changed(); } },
+    async send(text: string, attachments: ChatAttachment[] = []) { const origin = meta.activeId; await ready; if (meta.ready && !meta.switching && records.some(chat => chat.id === origin)) { await coreFor(origin).send(text, attachments); changed(origin); } },
     stop: () => active().stop(), approve: (id: string, allowed: boolean) => active().approve(id, allowed),
     setDraft: (text: string) => { if (meta.ready) active().setDraft(text); },
     setModel: (model: string) => { if (meta.ready) active().setModel(model); },

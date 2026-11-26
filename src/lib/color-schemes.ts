@@ -26,7 +26,7 @@ type Rgb = [number, number, number];
 
 /** WebKit washes out an opaque ::selection background, so selection stays translucent. */
 export const SELECTION_ALPHA = { min: 0.2, max: 0.6 };
-export const CONTRAST = { text: 7, textOnSurface: 4.5, textDim: 4.5, textMuted: 2.25, accent: 3, selectionVisible: 1.25, textOnSelection: 4.5 };
+export const CONTRAST = { text: 7, textOnSurface: 4.5, textDim: 4.5, textMuted: 4.5, accent: 3, selectionVisible: 1.25, textOnSelection: 4.5 };
 
 const HEX = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i;
 const HEX_ALPHA = /^#([0-9a-f]{6})([0-9a-f]{2})$/i;
@@ -109,6 +109,8 @@ export function checkScheme(colors: SchemeColors): SchemeFailure[] {
   pair("text on surface", rgb("text"), rgb("surface"), CONTRAST.textOnSurface);
   pair("textDim on background", rgb("textDim"), bg, CONTRAST.textDim);
   pair("textMuted on background", rgb("textMuted"), bg, CONTRAST.textMuted);
+  pair("textDim on surface", rgb("textDim"), rgb("surface"), CONTRAST.textDim);
+  pair("textMuted on surface", rgb("textMuted"), rgb("surface"), CONTRAST.textMuted);
   pair("accent on background", rgb("accent"), bg, CONTRAST.accent);
 
   const selection = parseSelection(colors.selection)!;

@@ -1,6 +1,6 @@
 // Inject only into a disposable build whose identifier contains ".parity-smoke".
 // Sends exactly ONE real print job: Printer-check.md, one Letter page, to the
-// system default printer, through the app's own print dialog. Whether the job
+// system default printer (or two copies of pages 2–3 with --range-copies), through the app's own print dialog. Whether the job
 // reached the printer is read from CUPS outside the app; the paper is checked by hand.
 void (async () => {
   const checks = [], jobs = [];
@@ -49,6 +49,25 @@ void (async () => {
     await wait(() => !bar() && activeTabName() === 'Printer-check.md' && editor()?.textContent.includes('PRINT END MARKER'), 'Printer-check.md open');
     assert(true, 'Printer-check.md is open');
 
+    // Native WebKit keyboard and focus acceptance before any printer submission.
+    const items=[...document.querySelectorAll('[role="treeitem"]')];
+    assert(items.length>0,'Native file tree exposes named items');
+    items[0].focus();key(items[0],'End','End');assert(document.activeElement===items.at(-1),'End moves to the final file tree item');
+    key(items.at(-1),'Home','Home');assert(document.activeElement===items[0],'Home returns to the first file tree item');
+    key(items[0],'F2','F2');const rename=await wait(()=>document.activeElement?.matches('.tree-rename-input')&&document.activeElement,'keyboard rename');
+    assert(!!rename.getAttribute('aria-label'),'Rename field has a contextual accessible name');
+    key(rename,'Escape','Escape');await delay(50);assert(document.activeElement===items[0],'Cancelling rename restores tree focus');
+    key(items[0],'F10','F10',{shiftKey:true});await wait(()=>document.querySelector('[role="menu"]'),'keyboard context menu');
+    key(document.activeElement,'Escape','Escape');await delay(50);assert(!document.querySelector('[role="menu"]')&&document.activeElement===items[0],'Escape closes only the menu and restores focus');
+    const footerButton=label=>[...document.querySelectorAll('.footer-nav button')].find(b=>b.textContent===label);
+    footerButton('Settings').click();await delay(50);
+    assert(!!document.querySelector('[aria-label="Increase Interface Size"]')&&!!document.querySelector('[aria-label="Decrease Text Size"]'),'Settings size controls have complete accessible names');
+    assert([...document.querySelectorAll('.settings-motion-btns button')].every(b=>b.hasAttribute('aria-pressed')),'Motion controls expose pressed state');
+    const help=footerButton('Help');help.focus();help.click();await wait(()=>document.querySelector('.help-dialog'),'guide dialog');
+    await delay(50);assert(document.querySelector('.help-dialog').contains(document.activeElement),'Guide receives keyboard focus');
+    key(document.activeElement,'Escape','Escape');await delay(50);assert(!document.querySelector('.help-dialog')&&document.activeElement===help,'Guide restores focus to its opener');
+    [...document.querySelectorAll('[role="tab"]')].find(t=>t.textContent==='Printer-check.md').click();await wait(()=>activeTabName()==='Printer-check.md','return to test note');
+
     key(document.querySelector('.ide-container'), 'p', 'KeyP', { metaKey: true });
     await wait(() => dialog() && !dialog().querySelector('fieldset').disabled && !dialog().textContent.includes('Finding printers'), 'print options ready');
     const choices = [...control('Print destination').options].map(o => ({ value: o.value, text: o.textContent }));
@@ -58,19 +77,27 @@ void (async () => {
     control('Print destination').value = preferred.value;
     control('Print destination').dispatchEvent(new Event('change', { bubbles: true }));
     await wait(() => control('Print sides'), 'printer options');
-    assert(control('Copies').value === '1' && control('Pages').value === 'all' && control('Paper size').value === 'letter'
-      && control('Orientation').value === 'portrait' && control('Print sides').value === 'one-sided', 'One copy, all pages, Letter portrait, one-sided');
+    const setOption=(label,value,type='change')=>{control(label).value=String(value);control(label).dispatchEvent(new Event(type,{bubbles:true}));};
+    setOption('Paper size','letter');setOption('Orientation','portrait');setOption('Pages','all');setOption('Copies',1,'input');setOption('Print sides','one-sided');
+    await wait(() => !dialog().querySelector('button[type="submit"]').disabled, 'native preview ready', 60);
+    if (window.__SMOKE_RANGE_COPIES__) {
+      const change=(label,value,type='change')=>{control(label).value=String(value);control(label).dispatchEvent(new Event(type,{bubbles:true}));};
+      change('Copies',2,'input');change('Pages','range');change('First page',2,'input');change('Last page',3,'input');
+      assert(Number(control('Last page').max)>=3,'Captured preview has at least three pages');
+      assert([...control('Print sides').options].filter(o=>o.value!=='one-sided').every(o=>o.disabled),'Unsupported automatic duplex is disabled on this printer');
+    }
     const submit = dialog().querySelector('button[type="submit"]');
     assert(submit.textContent === 'Print', 'The confirm button says Print');
     submit.click();
     await wait(() => !dialog() || dialog().querySelector('[role="alert"]'), 'job handed to macOS', 60);
     assert(!dialog(), `macOS accepted the job (${dialog()?.querySelector('[role="alert"]')?.textContent ?? ''})`);
     const job = jobs[0];
+    if(window.__SMOKE_RANGE_COPIES__)assert(job.options.copies===2&&job.options.firstPage===2&&job.options.lastPage===3&&job.previewId,'Two copies of pages 2–3 use the prepared preview');
     assert(jobs.length === 1 && job.options.destination === 'printer', 'Exactly one printer job was sent');
     assert(job.html.includes('PRINT END MARKER') && job.html.includes('déjà vu'), 'The job holds the whole note');
     assert(!/New Note|Command bar|Print current document/.test(job.html), 'The job holds no app controls');
     await report({ ok: true, checks, destination, job: { title: job.title, options: job.options, htmlLength: job.html.length } });
-    key(window, 'q', 'KeyQ', { metaKey: true });
+    // Leave this isolated test window open for native accessibility inspection.
   } catch (error) {
     await report({ ok: false, checks, destination, error: String(error), stack: error.stack, jobs: jobs.map(job => job.options), dialog: dialog()?.outerHTML?.slice(0, 2000) });
   }

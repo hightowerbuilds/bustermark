@@ -22,6 +22,9 @@ pub struct PrintRequest {
     html: String,
     options: PrintOptions,
     pdf_path: Option<String>,
+    preview_id: Option<String>,
+    #[serde(skip_deserializing)]
+    preview_path: Option<String>,
 }
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -29,6 +32,7 @@ pub struct Printer {
     id: String,
     name: String,
     is_default: bool,
+    supports_duplex: bool,
 }
 #[derive(Debug, Serialize)]
 pub struct PrintResult {
@@ -112,6 +116,13 @@ pub async fn print_document(
     mut request: PrintRequest,
 ) -> Result<PrintResult, String> {
     validate(&request)?;
+    let captured = if let Some(id) = &request.preview_id {
+        let cache = PREVIEW.lock().map_err(|_| "Print preview is unavailable")?;
+        let cached = cache.as_ref().filter(|p| &p.id == id && p.html == request.html && p.paper == request.options.paper && p.orientation == request.options.orientation).ok_or("Print layout changed. Refresh the preview before printing.")?;
+        if request.options.pages == "range" && request.options.last_page > cached.pages { return Err(format!("This document has {} pages", cached.pages)); }
+        Some(cached.directory.clone())
+    } else { None };
+    if let Some(directory) = &captured { request.preview_path = Some(directory.path().join("print.pdf").to_string_lossy().into_owned()); }
     let output = request.pdf_path.take();
     let temporary = if output.is_some() {
         Some(tempfile::tempdir().map_err(|e| format!("Could not prepare PDF storage: {e}"))?)
@@ -157,6 +168,7 @@ pub async fn print_document(
 #[cfg(not(target_os = "macos"))]
 mod platform {
     use super::*;
+    pub async fn preview_page(_: tauri::AppHandle, _: String, _: u32) -> Result<serde_json::Value, String> { Err("Preview requires macOS".into()) }
     pub async fn printers(_: tauri::AppHandle) -> Result<Vec<Printer>, String> {
         Err("Native printing is currently available on macOS.".into())
     }
@@ -182,6 +194,7 @@ mod platform {
             callback: extern "C" fn(*const c_char),
         ) -> *mut c_char;
         fn bm_print_free(value: *mut c_char);
+        fn bm_pdf_preview(path: *const c_char, page: u32) -> *mut c_char;
     }
     unsafe fn response(raw: *mut c_char) -> Result<serde_json::Value, String> {
         if raw.is_null() {
@@ -233,6 +246,11 @@ mod platform {
         })
         .map_err(|_| "Printing is unavailable.")?;
         rx.await.map_err(|_| "Printer discovery stopped.")?
+    }
+    pub async fn preview_page(app: tauri::AppHandle, path: String, page: u32) -> Result<serde_json::Value, String> {
+        let (tx,rx)=tokio::sync::oneshot::channel();
+        app.run_on_main_thread(move || { let result=CString::new(path).map_err(|e|e.to_string()).and_then(|path|unsafe {response(bm_pdf_preview(path.as_ptr(),page))}); let _=tx.send(result); }).map_err(|e|e.to_string())?;
+        rx.await.map_err(|e|e.to_string())?
     }
     pub async fn print(app: tauri::AppHandle, request: PrintRequest) -> Result<(), String> {
         let id = request.job_id.clone();
@@ -311,4 +329,27 @@ mod tests {
             serde_json::from_value::<PrintRequest>(serde_json::json!({"confirmed":true})).is_err()
         );
     }
+}
+
+struct CapturedPreview {id: String, html: String, paper: String, orientation: String, pages: u32, directory: std::sync::Arc<tempfile::TempDir>}
+static PREVIEW: std::sync::Mutex<Option<CapturedPreview>> = std::sync::Mutex::new(None);
+
+#[tauri::command]
+pub async fn print_preview(app: tauri::AppHandle, mut request: PrintRequest) -> Result<serde_json::Value, String> {
+    let directory=std::sync::Arc::new(tempfile::tempdir().map_err(|e|e.to_string())?);
+    let path=directory.path().join("print.pdf").to_string_lossy().into_owned();
+    request.pdf_path=Some(path.clone());request.preview_id=None;request.preview_path=None;
+    request.options.destination="pdf".into();request.options.pages="all".into();request.options.copies=1;request.options.duplex="one-sided".into();
+    validate(&request)?;
+    let (id,html,paper,orientation)=(request.job_id.clone(),request.html.clone(),request.options.paper.clone(),request.options.orientation.clone());
+    platform::print(app.clone(),request).await?;
+    let result=platform::preview_page(app,path,1).await?;
+    let pages=result["pageCount"].as_u64().ok_or("Preview has no page count")? as u32;
+    *PREVIEW.lock().map_err(|_|"Preview is unavailable")?=Some(CapturedPreview{id,html,paper,orientation,pages,directory});
+    Ok(result)
+}
+#[tauri::command]
+pub async fn print_preview_page(app: tauri::AppHandle, job_id: String, page: u32) -> Result<serde_json::Value, String> {
+    let directory={let cache=PREVIEW.lock().map_err(|_|"Preview is unavailable")?;cache.as_ref().filter(|p|p.id==job_id).ok_or("Preview expired. Refresh it.")?.directory.clone()};
+    platform::preview_page(app,directory.path().join("print.pdf").to_string_lossy().into_owned(),page).await
 }

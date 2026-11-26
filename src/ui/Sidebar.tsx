@@ -1,3 +1,4 @@
+import { treeFocus } from "../lib/a11y";
 import { showError } from "../lib/notify";
 import { Component, createSignal, createEffect, on, onCleanup, For, Show } from "solid-js";
 import { listDirectory, createFile, createDirectory, moveEntry } from "../lib/ipc";
@@ -14,6 +15,10 @@ interface SidebarProps {
 }
 
 const Sidebar: Component<SidebarProps> = (props) => {
+  const [error, setError] = createSignal("");
+  const [busy, setBusy] = createSignal(false);
+  let generation = 0, disposed = false;
+  onCleanup(() => { disposed = true; generation++; });
   const [rootEntries, setRootEntries] = createSignal<TreeNode[]>([]);
   const [rootPath, setRootPath] = createSignal<string | null>(null);
   const [creatingRoot, setCreatingRoot] = createSignal<{ type: "file" | "folder" } | null>(null);
@@ -24,9 +29,11 @@ const Sidebar: Component<SidebarProps> = (props) => {
       () => props.workspaceRoot,
       (newRoot) => {
         if (newRoot && newRoot !== rootPath()) {
+          generation++; setError(""); setRootEntries([]);
           setRootPath(newRoot);
           refreshRoot(newRoot);
         } else if (!newRoot) {
+          generation++; setError("");
           setRootPath(null);
           setRootEntries([]);
         }
@@ -47,25 +54,29 @@ const Sidebar: Component<SidebarProps> = (props) => {
   async function refreshRoot(path?: string) {
     const p = path || rootPath();
     if (!p) return;
+    const ticket = ++generation;
     try {
       const entries = await listDirectory(p);
+      if (disposed || ticket !== generation || p !== rootPath()) return;
+      setError("");
       const prev = rootEntries();
       const prevMap = new Map(prev.map((o) => [o.path, o]));
       setRootEntries(entries.map((e) =>
         prevMap.get(e.path) || { ...e, children: [], expanded: false, parentPath: p }
       ));
     } catch (err) {
-      console.error("Failed to list directory:", err);
+      if (!disposed && ticket === generation && p === rootPath()) setError(`Could not open folder: ${String(err)}`);
     }
   }
 
   async function handleRootCreate(name: string, type: "file" | "folder") {
     const trimmed = name.trim();
-    setCreatingRoot(null);
+    if (busy()) return;
     if (!trimmed || !rootPath()) return;
     if (trimmed === "." || trimmed === ".." || /[/\\\0]/.test(trimmed)) { showError("Enter a name without path separators"); return; }
     const fileName = type === "file" && !trimmed.includes(".") ? `${trimmed}.md` : trimmed;
     const fullPath = rootPath()! + "/" + fileName;
+    setBusy(true); setError("");
     try {
       if (type === "file") {
         await createFile(fullPath);
@@ -73,10 +84,11 @@ const Sidebar: Component<SidebarProps> = (props) => {
       } else {
         await createDirectory(fullPath);
       }
+      setCreatingRoot(null);
       await refreshRoot();
     } catch (err) {
-      showError(`Could not create the ${type}: ${String(err)}`);
-    }
+      setError(`Could not create the ${type}: ${String(err)}`);
+    } finally { setBusy(false); }
   }
 
   // ── Root drop zone handlers ──
@@ -102,7 +114,7 @@ const Sidebar: Component<SidebarProps> = (props) => {
       await refreshRoot();
       if (sourceParent && sourceParent !== root) setRefreshDir(sourceParent);
     } catch (err) {
-      console.error("Move to root failed:", err);
+      setError(`Could not move item: ${String(err)}`);
     }
     setRootDropTarget(false);
   }
@@ -128,6 +140,7 @@ const Sidebar: Component<SidebarProps> = (props) => {
         onCloseDirectory={rootPath() ? props.onCloseDirectory : undefined}
       />
 
+      <Show when={error()}><div role="alert" class="sidebar-error">{error()} <button onClick={() => void refreshRoot()}>Refresh folder</button></div></Show>
       <Show
         when={rootPath()}
         fallback={
@@ -136,7 +149,7 @@ const Sidebar: Component<SidebarProps> = (props) => {
           </div>
         }
       >
-        <div class="tree" role="tree" aria-label="File explorer">
+        <div ref={treeFocus} class="tree" role="tree" aria-label="File explorer" tabindex="0" onFocus={e=>{if(e.target===e.currentTarget)e.currentTarget.querySelector<HTMLElement>('[role="treeitem"]')?.focus();}}>
           <Show when={creatingRoot()}>
             <div
               class="tree-item tree-file"
@@ -145,6 +158,7 @@ const Sidebar: Component<SidebarProps> = (props) => {
               <span class="file-icon">{creatingRoot()!.type === "folder" ? ">" : "#"}</span>
               <input
                 class="tree-rename-input"
+                disabled={busy()}
                 placeholder={creatingRoot()!.type === "folder" ? "folder name" : "file name"}
                 onKeyDown={(e) => {
                   const creating = creatingRoot();

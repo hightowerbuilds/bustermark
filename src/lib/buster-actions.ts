@@ -52,7 +52,7 @@ export function createBusterActions(deps: ActionDeps): BusterActions & {
   const pendingNotes = new Map<string, Promise<void>>();
   const save = createSaveActions(store, setStore, engines, activeTab, settings.addRecentFile, files.loadFileContent, pendingNotes, deps.canSave);
   const tabs = createTabActions(store, setStore, engines, deps.extChangeDiskContent, save.writeFileSmart, pendingNotes, save.queueSave, deps.canSave);
-  const session = createSessionActions(store, engines);
+  const session = createSessionActions(store, engines, warning => setStore("sessionWarning", warning));
 
   // ── Derived accessors (used by multiple modules) ────────────
 

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
-import { createRoot } from "solid-js";
+import { createRoot, createSignal } from "solid-js";
 import type { AttachmentDeps } from "../lib/chat-attachments";
 import { useChatAttachments, type DropEvent } from "./chat-attachment-input";
 
@@ -59,4 +59,21 @@ describe("chat attachment input", () => {
     expect(f.files.attachments()).toEqual([]);
     f.dispose();
   });
+});
+
+it("clears attachments on conversation changes and discards late reads even after switching back", async () => {
+  const [scope, setScope] = createSignal("A");
+  let finish!: (value: any) => void;
+  const deps: AttachmentDeps = {read: vi.fn(() => new Promise<Awaited<ReturnType<AttachmentDeps["read"]>>>(resolve => { finish = resolve; })), shrink: vi.fn()};
+  let files!: ReturnType<typeof useChatAttachments>;
+  const dispose = createRoot(d => { files = useChatAttachments(() => undefined, deps, async () => () => {}, scope); return d; });
+  const reading = files.attachPaths(["/file.txt"]);
+  setScope("B"); setScope("A");
+  finish({kind: "text", name: "file.txt", text: "secret", bytes: 6}); await reading;
+  expect(files.attachments()).toEqual([]);
+  const next = files.attachPaths(["/file.txt"]);
+  finish({kind: "text", name: "file.txt", text: "draft", bytes: 5}); await next;
+  expect(files.attachments()).toHaveLength(1);
+  setScope("B"); expect(files.attachments()).toEqual([]); expect(files.error()).toContain("cleared");
+  dispose();
 });

@@ -6,6 +6,7 @@ import { restoreSplitView, splitSide } from "./split-view";
 const RESTORABLE_TYPES = new Set(["file", "image", "settings", "keybindings", "ai"]);
 
 export interface RestoreDeps {
+  resolvePath?: (path: string) => Promise<string>;
   readFile: (path: string) => Promise<string>;
   readBackup: (key: string) => Promise<string | null>;
 }
@@ -49,10 +50,21 @@ export async function prepareSessionRestore(session: SessionState, deps: Restore
       }
       fileTexts[saved.id] = text;
     }
+    let identity = saved.path || "";
+    if (identity && deps.resolvePath) {
+      try { identity = await deps.resolvePath(identity); } catch { /* Keep missing drafts recoverable. */ }
+    }
+    if (identity && tabs.some(tab => tab.path === identity && tab.type === saved.type)) {
+      if (!saved.dirty) { delete fileTexts[saved.id]; skipped.push(saved.name); continue; }
+      // Preserve a divergent legacy alias backup as an unsaved recovery draft.
+      identity = "";
+      const conflict = conflicts.findIndex(item => item.tabId === saved.id);
+      if (conflict >= 0) conflicts.splice(conflict, 1);
+    }
     const nonnegative = (n: number) => Number.isFinite(n) ? Math.max(0, n) : 0;
     scrollPositions[saved.id] = nonnegative(saved.scroll_top);
     tabs.push({ id: saved.id, type: saved.type as Tab["type"], name: saved.name,
-      path: saved.path || "",
+      path: identity, displayPath: saved.path || "",
       dirty: saved.type === "file" && saved.dirty,
       restoredSelection: saved.selection && [saved.selection.anchor, saved.selection.head].every(p => p && Number.isInteger(p.line) && Number.isInteger(p.col) && p.line >= 0 && p.col >= 0) ? saved.selection : null,
       restoredCursor: { line: Math.floor(nonnegative(saved.cursor_line)), col: Math.floor(nonnegative(saved.cursor_col)) },

@@ -43,3 +43,12 @@ describe("chat attachments", () => {
     expect([formatBytes(900), formatBytes(4096), formatBytes(3_500_000)]).toEqual(["900 B", "4 KB", "3.3 MB"]);
   });
 });
+it("bounds intake before reading hundreds of paths and stops after cancellation", async () => {
+  let cancelled = false;
+  const deps: AttachmentDeps = {read: vi.fn(async (path: string) => ({kind: "text" as const, name: path, text: "x", bytes: 1})), shrink: vi.fn()};
+  const result = await readAttachments(Array.from({length: 300}, (_, i) => `/file${i}`), deps, {remaining: 2});
+  expect(deps.read).toHaveBeenCalledTimes(2); expect(result.errors.join()).toContain("298");
+  vi.mocked(deps.read).mockImplementationOnce(async path => {cancelled = true; return {kind: "text", name: path, text: "x", bytes: 1};});
+  const second = await readAttachments(["/a", "/b"], deps, {cancelled: () => cancelled});
+  expect(deps.read).toHaveBeenCalledTimes(3); expect(second.attachments).toEqual([]);
+});

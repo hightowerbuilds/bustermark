@@ -1,3 +1,4 @@
+import { DiskCache } from "./disk-cache";
 import { invoke } from "@tauri-apps/api/core";
 
 export interface NotesWorkspace { root: string; first_run: boolean; desktop_link: string | null; warning: string | null; }
@@ -15,12 +16,14 @@ export interface DirEntry {
   is_dir: boolean;
 }
 
+export const resolveFilePath = (path: string) => invoke<string>("resolve_file_path", { path });
+
 // File commands
 
 // What the app itself last read, wrote, or created at each path. macOS can report the
 // app's own create or save after the watcher's self-save window, so the watcher treats
 // a change whose content matches this as no change.
-const knownDisk = new Map<string, string>();
+const knownDisk = new DiskCache();
 export const knownDiskContent = (path: string) => knownDisk.get(path);
 function expectOnDisk<T>(path: string, content: string, write: Promise<T>): Promise<T> {
   knownDisk.set(path, content);
@@ -28,10 +31,13 @@ function expectOnDisk<T>(path: string, content: string, write: Promise<T>): Prom
 }
 
 export const readFile = (path: string) =>
-  invoke<FileContent>("read_file", { path }).then(file => { knownDisk.set(path, file.content); return file; });
+  invoke<FileContent>("read_file", { path }).then(file => { knownDisk.set(file.path, file.content); return file; });
 
 export const writeFile = (path: string, content: string, mustExist = false) =>
   expectOnDisk(path, content, invoke<void>("write_file", { path, content, mustExist }));
+
+export const writeSelectedFile = (path: string, content: string, mustExist = false) =>
+  expectOnDisk(path, content, invoke<void>("write_selected_file", { path, content, mustExist }));
 
 export const listDirectory = (path: string) =>
   invoke<DirEntry[]>("list_directory", { path });
@@ -39,15 +45,19 @@ export const listDirectory = (path: string) =>
 export const watchFile = (path: string) =>
   invoke<void>("watch_file", { path });
 
-export const unwatchFile = (path: string) =>
-  invoke<void>("unwatch_file", { path });
+export const unwatchFile = (path: string) => {
+  knownDisk.delete(path);
+  return invoke<void>("unwatch_file", { path });
+};
 
 function entryChanged(oldPath: string, newPath: string | null) {
+  knownDisk.move(oldPath, newPath);
   window.dispatchEvent(new CustomEvent("buster-entry-changed", { detail: { oldPath, newPath } }));
 }
 export const moveEntry = async (source: string, destDir: string) => {
+  const identity = await resolveFilePath(source);
   const path = await invoke<string>("move_entry", { source, destDir });
-  entryChanged(source, path);
+  entryChanged(identity, await resolveFilePath(path));
   return path;
 };
 
@@ -58,14 +68,17 @@ export const createDirectory = (path: string) =>
   invoke<void>("create_directory", { path });
 
 export const renameEntry = async (oldPath: string, newName: string) => {
+  const identity = await resolveFilePath(oldPath);
   const path = await invoke<string>("rename_entry", { oldPath, newName });
-  entryChanged(oldPath, path);
+  entryChanged(identity, await resolveFilePath(path));
   return path;
 };
 
 export const deleteEntry = async (path: string) => {
-  await invoke<void>("delete_entry", { path });
-  entryChanged(path, null);
+  const identity = await resolveFilePath(path);
+  const trashed = await invoke<string>("delete_entry", { path });
+  entryChanged(identity, null);
+  return trashed;
 };
 
 export interface BinaryFileContent {
@@ -156,8 +169,9 @@ export interface WorkspaceSearchResult {
   col: number;
 }
 
-export const workspaceSearch = (workspaceRoot: string, query: string) =>
-  invoke<WorkspaceSearchResult[]>("workspace_search", { workspaceRoot, query });
+export interface WorkspaceSearchResponse { results: WorkspaceSearchResult[]; skipped_files: number; scanned_files: number; truncated: boolean }
+export const workspaceSearch = (workspaceRoot: string, query: string, limit = 200, excludePaths: string[] = []) =>
+  invoke<WorkspaceSearchResponse>("workspace_search", { workspaceRoot, query, limit, excludePaths });
 
 // Multi-cursor editing
 export interface CursorPos {

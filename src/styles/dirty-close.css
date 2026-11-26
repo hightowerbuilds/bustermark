@@ -10,39 +10,39 @@
 
 .dirty-close-dialog {
   background: var(--bg-surface0);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 20px 24px;
-  min-width: 360px;
-  max-width: 440px;
+  border: calc(1px * var(--ui-scale, 1)) solid var(--border);
+  border-radius: calc(8px * var(--ui-scale, 1));
+  padding: calc(20px * var(--ui-scale, 1)) calc(24px * var(--ui-scale, 1));
+  min-width: calc(360px * var(--ui-scale, 1));
+  max-width: calc(440px * var(--ui-scale, 1));
 }
 
 .dirty-close-title {
-  font-size: 14px;
+  font-size: calc(14px * var(--ui-scale, 1));
   color: var(--text);
-  margin-bottom: 8px;
+  margin-bottom: calc(8px * var(--ui-scale, 1));
 }
 
 .dirty-close-message {
-  font-size: 13px;
+  font-size: calc(13px * var(--ui-scale, 1));
   color: var(--text-dim);
-  margin-bottom: 20px;
+  margin-bottom: calc(20px * var(--ui-scale, 1));
   line-height: 1.4;
 }
 
 .dirty-close-buttons {
   display: flex;
   justify-content: flex-end;
-  gap: 8px;
+  gap: calc(8px * var(--ui-scale, 1));
 }
 
 .dirty-close-btn {
-  padding: 6px 14px;
-  border-radius: 4px;
-  border: 1px solid var(--border);
+  padding: calc(6px * var(--ui-scale, 1)) calc(14px * var(--ui-scale, 1));
+  border-radius: calc(4px * var(--ui-scale, 1));
+  border: calc(1px * var(--ui-scale, 1)) solid var(--border);
   background: var(--bg-surface1);
   color: var(--text);
-  font-size: 12px;
+  font-size: calc(12px * var(--ui-scale, 1));
   cursor: pointer;
 }
 
@@ -66,47 +66,47 @@
 .external-change-dialog {
   box-sizing: border-box;
   min-width: 0;
-  width: min(680px, calc(100vw - 40px));
-  max-width: calc(100vw - 40px);
-  max-height: calc(100vh - 40px);
+  width: min(calc(680px * var(--ui-scale, 1)), calc(100vw - calc(40px * var(--ui-scale, 1))));
+  max-width: calc(100vw - calc(40px * var(--ui-scale, 1)));
+  max-height: calc(100vh - calc(40px * var(--ui-scale, 1)));
   overflow-y: auto;
 }
 
 .external-change-dialog .dirty-close-buttons { flex-wrap: wrap; }
 .external-change-dialog .dirty-close-message { overflow-wrap: anywhere; }
-.external-change-compare { margin-bottom: 18px; color: var(--text); }
+.external-change-compare { margin-bottom: calc(18px * var(--ui-scale, 1)); color: var(--text); }
 .external-change-compare summary { cursor: pointer; }
-.external-change-versions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
-.external-change-versions label { display: grid; gap: 6px; min-width: 0; }
+.external-change-versions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: calc(12px * var(--ui-scale, 1)); margin-top: calc(12px * var(--ui-scale, 1)); }
+.external-change-versions label { display: grid; gap: calc(6px * var(--ui-scale, 1)); min-width: 0; }
 .external-change-versions textarea {
   box-sizing: border-box;
   width: 100%;
   resize: vertical;
-  padding: 8px;
+  padding: calc(8px * var(--ui-scale, 1));
   color: var(--text);
   background: var(--bg-base);
-  border: 1px solid var(--border);
-  border-radius: 4px;
+  border: calc(1px * var(--ui-scale, 1)) solid var(--border);
+  border-radius: calc(4px * var(--ui-scale, 1));
   font: inherit;
 }
 .external-change-notice {
   position: fixed;
-  bottom: 72px;
+  bottom: calc(72px * var(--ui-scale, 1));
   left: 50%;
   transform: translateX(-50%);
   z-index: 900;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: calc(12px * var(--ui-scale, 1));
   box-sizing: border-box;
   width: max-content;
-  max-width: calc(100vw - 32px);
-  padding: 12px 16px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  max-width: calc(100vw - calc(32px * var(--ui-scale, 1)));
+  padding: calc(12px * var(--ui-scale, 1)) calc(16px * var(--ui-scale, 1));
+  border: calc(1px * var(--ui-scale, 1)) solid var(--border);
+  border-radius: calc(8px * var(--ui-scale, 1));
   background: var(--bg-surface0);
   color: var(--text);
-  box-shadow: 0 4px 16px #0004;
+  box-shadow: 0 calc(4px * var(--ui-scale, 1)) calc(16px * var(--ui-scale, 1)) #0004;
 }
 .external-change-notice span { min-width: 0; overflow-wrap: anywhere; }
 .external-change-notice button { flex-shrink: 0; }

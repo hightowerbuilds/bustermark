@@ -58,6 +58,8 @@ export interface BusterStoreState {
   notesRoot: string | null;
   notesDesktopLink: string | null;
   notesStorageWarning: string | null;
+  sessionWarning: string | null;
+  sessionRestoreFailed: boolean;
   activeFilePath: string | null;
 
   // ── Misc ───────────────────────────────────────────────

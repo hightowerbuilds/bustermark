@@ -4,7 +4,7 @@ import { createFileActions } from "./actions-files";
 import type { BusterStoreState } from "./store-types";
 import { readFile, watchFile } from "./ipc";
 import { showError } from "./notify";
-vi.mock("./ipc", () => ({ readFile: vi.fn(), watchFile: vi.fn(async () => {}) }));
+vi.mock("./ipc", () => ({ resolveFilePath: vi.fn(async (path: string) => path), readFile: vi.fn(), watchFile: vi.fn(async () => {}) }));
 vi.mock("./notify", () => ({ showError: vi.fn() }));
 beforeEach(() => vi.clearAllMocks());
 function fixture() {
@@ -53,4 +53,14 @@ describe("opening writing files", () => {
     await first;
     expect(store.fileLoading).toBe(false);
   });
+});
+it("deduplicates different aliases after concurrent native reads resolve to one identity", async () => {
+  const { store, actions } = fixture();
+  vi.mocked(readFile).mockImplementation(async path => ({ path: "/real/note.md", file_name: path.split("/").pop()!, content: "same" }));
+  const ids = await Promise.all([actions.openFile("/Desktop/Notes/note.md"), actions.openFile("/real/note.md")]);
+  expect(ids[0]).toBe(ids[1]);
+  expect(store.tabs).toHaveLength(1);
+  expect(store.tabs[0].path).toBe("/real/note.md");
+  expect(store.tabs[0].displayPath).toBe("/Desktop/Notes/note.md");
+  expect(watchFile).toHaveBeenCalledExactlyOnceWith("/real/note.md");
 });

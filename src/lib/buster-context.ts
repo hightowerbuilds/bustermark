@@ -73,6 +73,7 @@ export interface BusterActions {
 // ── Context value ───────────────────────────────────────────
 
 export interface BusterContextValue {
+  recovery: { retry(): Promise<void>; startFresh(): Promise<void>; reveal(): Promise<void>; exportDrafts(): Promise<void>; busy(): boolean };
   store: BusterStoreState;
   setStore: SetStoreFunction<BusterStoreState>;
   engines: EngineMap;
@@ -82,7 +83,6 @@ export interface BusterContextValue {
   formatting: import("./writing-format").WritingFormatting;
   search: import("./search-portal").SearchPortalService;
   writing: import("./writing-review").WritingReviewService;
-  speech: ReturnType<typeof import("./speech").createSpeech>;
   assistant: import("./assistant-workspace").AssistantWorkspace;
   backgrounds: import("./backgrounds").BackgroundService;
   colorSchemes: import("./color-schemes").ColorSchemeService;

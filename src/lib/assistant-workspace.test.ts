@@ -180,3 +180,29 @@ describe("saved assistant conversations", () => {
     expect(h.manager.state.activeId).not.toBe(b);
   });
 });
+
+it("checkpoints only changed chats and avoids whole-history serialization per streamed delta", async () => {
+  const h=await harness(); await h.manager.send("seed"); h.transports.get(h.manager.state.activeId)!.emit(done); await h.manager.flush();
+  const seed=h.saved().chats[0]; await h.manager.dispose();
+  const chats=Array.from({length:100},(_,i)=>({...structuredClone(seed),id:`chat-${i}`,entries:Array.from({length:1000},(_,j)=>({id:`entry-${i}-${j}`,kind:"assistant" as const,text:"Long history ".repeat(20),thinking:"",streaming:false}))}));
+  const checkpoint=vi.fn(async()=>{}); const t=transport();
+  const manager=createAssistantWorkspace({commands:new FeatureCommands(),transport:()=>t.api,history:{load:async()=>({version:1,activeId:"chat-0",chats}),save:vi.fn(),checkpoint}});sessions.push(manager);await manager.ready;
+  await manager.flush(); checkpoint.mockClear(); await manager.send("continue");
+  const stringify=vi.spyOn(JSON,"stringify"); stringify.mockClear();
+  const start=performance.now();
+  for(let i=0;i<500;i++) t.emit({kind:"text",text:"word "});
+  const elapsed=performance.now()-start;
+  expect(stringify).not.toHaveBeenCalled(); stringify.mockRestore();
+  await manager.flush(); expect(checkpoint).toHaveBeenCalledTimes(1);
+  expect((checkpoint.mock.calls[0] as any)[0].chats.map((c:any)=>c.id)).toEqual(["chat-0"]);
+  console.info(`100 chats × 1000 entries, 500 streaming deltas: ${elapsed.toFixed(1)} ms; one changed chat checkpoint`);
+});
+
+it("checkpoints the renamed inactive chat rather than only the selected chat",async()=>{
+ const h=await harness();await h.manager.newChat();await h.manager.flush();const archive=h.saved();await h.manager.dispose();
+ const checkpoint=vi.fn(async (_update: {activeId:string;chats:unknown[]})=>{}),t=transport();
+ const manager=createAssistantWorkspace({commands:new FeatureCommands(),transport:()=>t.api,history:{load:async()=>archive,save:vi.fn(),checkpoint}});sessions.push(manager);await manager.ready;await manager.flush();checkpoint.mockClear();
+ const inactive=archive.chats.find(c=>c.id!==archive.activeId)!;
+ manager.renameChat(inactive.id,"Renamed from history");await manager.flush();
+ expect(checkpoint).toHaveBeenCalledTimes(1);expect(checkpoint.mock.calls[0][0].chats).toMatchObject([{id:inactive.id,title:"Renamed from history"}]);
+});

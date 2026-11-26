@@ -1,3 +1,4 @@
+import { readablePalette } from "./contrast";
 import type { SetStoreFunction } from "solid-js/store";
 import type { BusterStoreState } from "./store-types";
 import type { AppSettings } from "./ipc";
@@ -5,7 +6,7 @@ import type { ThemePalette } from "./theme";
 import { paletteFromScheme, type SchemeColors } from "./color-schemes";
 import {
   CATPPUCCIN, LIGHT_THEME, generatePalette,
-  applyPaletteToCss, clearCssOverrides, withSyntaxOverrides,
+  applyPaletteToCss, withSyntaxOverrides,
 } from "./theme";
 
 export function createThemeActions(
@@ -27,16 +28,15 @@ export function createThemeActions(
     // A missing scheme (deleted, or the library not loaded yet) shows Dark without changing the setting.
     const scheme = mode === "scheme" ? schemeColors(s.theme_scheme_id) : undefined;
     const custom = mode === "custom" && s.theme_hue >= 0;
-    const p: ThemePalette = withSyntaxOverrides(
+    const p: ThemePalette = readablePalette(withSyntaxOverrides(
       scheme ? paletteFromScheme(scheme, fx)
         : custom ? generatePalette(s.theme_hue, fx)
         : mode === "light" ? { ...LIGHT_THEME, ...fx }
         : { ...CATPPUCCIN, ...fx },
       s.syntax_colors,
-    );
+    ));
     // CSS variables first: canvas chrome repaints on the palette change and reads them.
-    if (scheme || custom || mode === "light") applyPaletteToCss(p);
-    else clearCssOverrides();
+    applyPaletteToCss(p);
     setStore("palette", p);
   }
 

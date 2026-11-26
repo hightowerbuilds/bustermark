@@ -284,15 +284,15 @@ pub async fn ai_oneshot(app: AppHandle, state: State<'_, AiCliState>, request: O
     if let Some(mut stdin) = child.stdin.take() {
         tokio::spawn(async move { let _ = stdin.write_all(stdin_text.as_bytes()).await; });
     }
-    let finished = tokio::time::timeout(TIMEOUT, child.wait_with_output()).await;
+    let finished = crate::process_io::collect(&mut child, TIMEOUT).await;
     let cancelled = state.running.lock().map_err(|_| "AI state unavailable")?.remove(&request.request_id).is_none();
-    let codex_answer = std::fs::read_to_string(&last_message).ok();
+    let codex_answer = crate::file_tools::read_limited(&last_message, crate::process_io::OUTPUT_LIMIT).ok()
+        .and_then(|bytes| String::from_utf8(bytes).ok());
     let _ = std::fs::remove_file(&schema_file);
     let _ = std::fs::remove_file(&last_message);
     let output = match finished {
-        Err(_) => return Err(format!("{} took too long to answer. Try again.", provider.name())),
-        Ok(Err(e)) => return Err(format!("{} stopped unexpectedly: {e}", provider.name())),
-        Ok(Ok(output)) => output,
+        Err(error) => return Err(format!("{}: {error}. Try again.", provider.name())),
+        Ok(output) => output,
     };
     if cancelled { return Err("Cancelled".into()); }
     let failed = |output: &std::process::Output| {
@@ -322,7 +322,7 @@ pub fn ai_oneshot_cancel(state: State<'_, AiCliState>, request_id: String) -> Re
     let entry = state.running.lock().map_err(|_| "AI state unavailable")?.remove(&request_id);
     #[cfg(unix)]
     if let Some(Some(pid)) = entry {
-        unsafe { libc::kill(-(pid as i32), libc::SIGTERM); }
+        crate::process_io::kill_group(Some(pid));
     }
     Ok(entry.is_some())
 }

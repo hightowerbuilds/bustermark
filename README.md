@@ -3,6 +3,8 @@
 BusterMark is a macOS app. [macOS verification](docs/macos-parity.md) records
 what has been checked natively on the Mac.
 
+Start with the [current user guide](docs/user-guide.md) or [architecture guide](docs/architecture.md). Help in the app opens the same user guide.
+
 **Download:** the signed, notarized DMG for Intel Macs (macOS 11 or later) is on the
 [Releases page](https://github.com/hightowerbuilds/bustermark/releases). Open it and
 drag BusterMark to Applications. There is no Apple Silicon build yet, and no
@@ -12,7 +14,7 @@ BusterMark is a local Markdown and plain-text writing workbench built with
 Tauri 2, Rust, and SolidJS. Markdown notes use a ProseMirror block editor backed
 by the shared text engine; other text files use the canvas editor. One tab bar
 holds your notes and settings. Switching tabs preserves editor state, and closing
-all tabs reveals the spinning Old English B.
+all tabs reveals the spinning Old English B, note actions and recent files.
 
 Use **Split View** to see two notes, or a note and Settings, alongside each other.
 Right-click a tab and choose **Open Alongside** to pair it with the current tab.
@@ -21,7 +23,7 @@ or a pane's expand button to return to one tab. Both editors retain their state,
 and the pair and its width are restored when you reopen the app.
 
 Print a note with the **Print** button, **File → Print…**, or **Command-P**.
-BusterMark's confirmation dialog asks for the printer, copies, pages, paper size,
+BusterMark's confirmation dialog previews the exact captured pages and asks for the printer, copies, pages, paper size,
 orientation, and sides. **Save as PDF** uses the same layout and a save-location
 picker. Printing includes the current draft and unsaved changes. Ask the Language
 Model to print a note and it opens the same dialog, waiting for your confirmation.
@@ -39,8 +41,7 @@ with repeated whitespace counted as one space. Short fragments such as page
 numbers and labels stay in ordinary text. Heading 1 and 2 use ASCII lettering
 regardless of length.
 
-The Language Model sidebar runs Claude through your signed-in Claude Code
-subscription. It keeps multiple saved chats,
+The Language Model sidebar runs Claude Code, Codex or OpenCode through your signed-in tools. It keeps multiple saved chats,
 searchable history, and per-chat drafts. Proposed document edits require approval
 and support undo. It can create shader backgrounds and color schemes, change a
 note's layout, search the web (DuckDuckGo, or Brave with a saved key), and look at
@@ -50,7 +51,7 @@ and selection-scoped AI review) run on your own AI command-line tool and
 subscription: Claude Code, Codex, or OpenCode. BusterMark stores no AI API keys
 and calls no local models. The integrated terminal has been retired.
 
-macOS retains native speech, Apple Dictionary lookup, clipboard and dictation
+macOS retains Apple Dictionary lookup, clipboard and dictation
 integration, and Keychain storage for the Brave Search key. Version 2 sessions preserve tab
 order, the active tab, split view, cursor and selection, scrolling, and unsaved writing.
 Version 1 sessions migrate while preserving their original session and backups.
@@ -117,7 +118,7 @@ app, use `bun run tauri build --debug --bundles app`.
 | `packages/buster-path/` | Shared path utilities |
 
 See [internal commands](docs/internal-commands.md) for the shared human and AI
-command services. The [implementation reference](docs/documentation.md) and
+command services. The [implementation reference](docs/architecture.md) and
 [growth plans](growth/phases/phase-0.md) retain historical implementation context.
 
 ## License

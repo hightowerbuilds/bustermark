@@ -81,6 +81,8 @@ export interface CommandDeps {
   createSettingsTab: () => void;
   createKeybindingsTab: () => void;
   toggleAssistant: () => void;
+  toggleCommandLine?: () => void;
+  openHelp?: () => void;
   setSidebarVisible: Setter<boolean>;
   findVisible: Accessor<boolean>;
   paletteVisible: Accessor<boolean>;
@@ -135,6 +137,7 @@ export const DEFAULT_KEYBINDINGS: Record<string, string> = {
   "editor.zoomOut": "Mod+-",
   "editor.zoomReset": "Mod+0",
   "assistant.toggle": "Mod+Shift+a",
+  "view.commandBar": "Ctrl+`",
   "view.focusNextRegion": "F6",
   "view.focusPrevRegion": "Shift+F6",
   "file.closeTab": "Mod+w",
@@ -176,6 +179,8 @@ export function createAppCommands(deps: CommandDeps): Command[] {
     { id: "view.settings", label: "Settings", category: "View", keybinding: "Mod+,", execute: () => deps.createSettingsTab() },
     { id: "view.keybindings", label: "Keyboard Shortcuts", category: "View", keybinding: "Mod+K Mod+S", execute: () => deps.createKeybindingsTab() },
     { id: "view.toggleSidebar", label: "Toggle Sidebar", category: "View", keybinding: "Mod+B", execute: () => deps.setSidebarVisible(v => !v) },
+    { id: "help.guide", label: "BusterMark Guide", category: "Help", execute: () => deps.openHelp?.() },
+    { id: "view.commandBar", label: "Toggle Command Bar", category: "View", keybinding: "Ctrl+`", execute: () => deps.toggleCommandLine?.() },
     { id: "assistant.toggle", label: "Toggle Language Model", category: "View", keybinding: "Mod+Shift+A", execute: () => deps.toggleAssistant() },
     { id: "editor.toggleWhitespace", label: "Toggle Render Whitespace", category: "Editor", execute: () => {
       const s = deps.settings();
@@ -265,6 +270,8 @@ export function buildHotkeyDefinitions(
   add("editor.zoomIn", () => deps.updateSettings({ ...deps.settings(), ui_zoom: Math.min(200, deps.settings().ui_zoom + 10) }));
   add("editor.zoomOut", () => deps.updateSettings({ ...deps.settings(), ui_zoom: Math.max(50, deps.settings().ui_zoom - 10) }));
   add("editor.zoomReset", () => deps.updateSettings({ ...deps.settings(), ui_zoom: 100 }));
+  const commandBarHotkey = hk("view.commandBar");
+  if (commandBarHotkey && !isChord(commandBarHotkey)) defs.push({hotkey: commandBarHotkey as RegisterableHotkey, callback: () => deps.toggleCommandLine?.(), options: {ignoreInputs:false}});
   const assistantHotkey = hk("assistant.toggle");
   // Also works while typing in the composer or a note.
   if (assistantHotkey && !isChord(assistantHotkey)) defs.push({
@@ -300,4 +307,8 @@ export function buildHotkeyDefinitions(
   });
 
   return defs;
+}
+
+export function shortcutLabel(id: string, bindings?: Record<string, string>): string {
+  return (resolveHotkey(id, bindings) ?? "").replace(/Mod\+/g, navigator.platform.startsWith("Mac") ? "Cmd+" : "Ctrl+");
 }

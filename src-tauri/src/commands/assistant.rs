@@ -491,7 +491,7 @@ async fn spawn_session(app: &AppHandle, shared: &Arc<Shared>, config: SessionCon
     let generation = shared.generation.fetch_add(1, Ordering::SeqCst) + 1;
     let mut stdin = child.stdin.take().ok_or("The assistant's input is unavailable")?;
     let stdout = child.stdout.take().ok_or("The assistant's output is unavailable")?;
-    let mut stderr = child.stderr.take().ok_or("The assistant's errors are unavailable")?;
+    let stderr = child.stderr.take().ok_or("The assistant's errors are unavailable")?;
     let pid = child.id();
     let stdin = match provider {
         Provider::Claude => Some(stdin),
@@ -510,10 +510,25 @@ async fn spawn_session(app: &AppHandle, shared: &Arc<Shared>, config: SessionCon
     let (app_out, shared_out, answered_out) = (app.clone(), shared.clone(), answered.clone());
     tokio::spawn(async move {
         let mut translator = Translator::for_provider(provider);
-        let mut lines = BufReader::new(stdout).lines();
-        while let Ok(Some(line)) = lines.next_line().await {
-            if let Ok(value) = serde_json::from_str::<Value>(&line) {
-                for event in translator.line(&value) { report(&app_out, &shared_out, generation, event, &answered_out); }
+        let mut lines = BufReader::new(stdout);
+        let mut total = 0usize;
+        loop {
+            let value = match crate::process_io::read_line(&mut lines).await {
+                Ok(None) => break,
+                Ok(Some(line)) => {
+                    total += line.len();
+                    if total > 64 * 1024 * 1024 { Err("Assistant output exceeded 64 MB".to_string()) }
+                    else { serde_json::from_str::<Value>(&line).map_err(|_| "The assistant returned malformed JSON".to_string()) }
+                }
+                Err(error) => Err(error.to_string()),
+            };
+            match value {
+                Ok(value) => for event in translator.line(&value) { report(&app_out, &shared_out, generation, event, &answered_out); },
+                Err(detail) => {
+                    emit(&app_out, &shared_out, generation, json!({"kind":"exit", "code":null, "detail":detail}));
+                    crate::process_io::kill_group(pid);
+                    break;
+                }
             }
         }
         // The result follows the exit status, so a failed run is reported by the exit event instead.
@@ -522,9 +537,10 @@ async fn spawn_session(app: &AppHandle, shared: &Arc<Shared>, config: SessionCon
     });
     let (app_exit, shared_exit) = (app.clone(), shared.clone());
     tokio::spawn(async move {
-        let mut tail = Vec::new();
-        let _ = (&mut stderr).take(64 * 1024).read_to_end(&mut tail).await;
+        let drain = tokio::spawn(crate::process_io::drain_tail(stderr));
         let status = child.wait().await.ok();
+        crate::process_io::kill_group(pid); // Descendants must not retain stdout/stderr after exit.
+        let tail = drain.await.ok().and_then(Result::ok).unwrap_or_default();
         let success = status.is_some_and(|s| s.success());
         let _ = done_tx.send(success);
         // Let the output reader send its last events first.
@@ -624,7 +640,7 @@ fn stop_session(shared: &Shared, session: Option<Session>) {
     if let Some(session) = session {
         #[cfg(unix)]
         if let Some(pid) = session.pid {
-            unsafe { libc::kill(-(pid as i32), libc::SIGTERM); }
+            crate::process_io::kill_group(Some(pid));
         }
         drop(session);
     }

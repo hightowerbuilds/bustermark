@@ -13,5 +13,4 @@ pub mod images;
 pub mod duckduckgo;
 pub mod image_sources;
 pub mod lookup;
-pub mod speech;
 pub mod web_search;

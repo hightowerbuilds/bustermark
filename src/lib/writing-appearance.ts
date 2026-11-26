@@ -12,7 +12,7 @@ export interface WritingAppearanceValues extends WritingLayout {
   typingPulse: number; motion: boolean; effectDuration: number;
 }
 export const DEFAULT_WRITING_LAYOUT: WritingLayout = {
-  paddingTop: 20, paddingBottom: 20, paddingLeft: 24, paddingRight: 24, columnWidth: 0, alignment: "left",
+  paddingTop: 20, paddingBottom: 20, paddingLeft: 24, paddingRight: 24, columnWidth: 760, alignment: "center",
 };
 export const DEFAULT_WRITING_APPEARANCE: WritingAppearanceValues = {
   ...DEFAULT_WRITING_LAYOUT, fontSize: 0, lineHeight: 0, background: "theme", focusDim: 0,

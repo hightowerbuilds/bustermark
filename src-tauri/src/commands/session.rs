@@ -126,6 +126,30 @@ pub fn save_session(app: AppHandle, mut session: SessionState) -> Result<(), Str
 }
 
 #[command]
+pub fn session_recovery_dir(app: AppHandle) -> Result<String, String> {
+    let dir = session_dir(&app);
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir.to_string_lossy().into_owned())
+}
+
+fn archive_recovery(path: &Path) -> Result<(), String> {
+    if !path.exists() { return Ok(()); }
+    // Keep the exact bytes, including malformed/future sessions, and never reuse a name.
+    let parent = path.parent().ok_or("Invalid recovery folder")?;
+    let mut backup = tempfile::Builder::new().prefix("preserved-session-").suffix(".json").tempfile_in(parent).map_err(|e| e.to_string())?;
+    let bytes = fs::read(path).map_err(|e| e.to_string())?;
+    backup.write_all(&bytes).map_err(|e| e.to_string())?;
+    backup.as_file().sync_all().map_err(|e| e.to_string())?;
+    backup.keep().map_err(|e| e.to_string())?;
+    fs::remove_file(path).map_err(|e| e.to_string())
+}
+
+#[command]
+pub fn archive_recovery_session(app: AppHandle) -> Result<(), String> {
+    archive_recovery(&session_path(&app))
+}
+
+#[command]
 pub fn load_session(app: AppHandle) -> Result<Option<SessionState>, String> {
     let path = session_path(&app);
     if !path.exists() {
@@ -217,6 +241,19 @@ pub fn clear_running_flag(app: AppHandle) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn archives_unreadable_session_bytes_without_touching_backups() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("session.json");
+        std::fs::write(&path, b"{broken").unwrap();
+        std::fs::write(dir.path().join("draft.buf"), "unsaved").unwrap();
+        super::archive_recovery(&path).unwrap();
+        assert!(!path.exists());
+        let preserved = std::fs::read_dir(dir.path()).unwrap().flatten().find(|entry| entry.file_name().to_string_lossy().starts_with("preserved-session-")).unwrap();
+        assert_eq!(std::fs::read(preserved.path()).unwrap(), b"{broken");
+        assert_eq!(std::fs::read_to_string(dir.path().join("draft.buf")).unwrap(), "unsaved");
+    }
+
     use super::*;
 
 

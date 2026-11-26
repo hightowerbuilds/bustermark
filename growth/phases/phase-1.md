@@ -1,3 +1,7 @@
+> 2026-11-26 owner decision: remove all app-provided speech, including selected-text playback. VoiceOver testing is also stopped. Earlier implementation descriptions below are historical.
+
+> Historical planning record. The scope decisions at the top supersede older proposals below. Use [current architecture](../../docs/architecture.md) for active behavior; retired terminal, Linux and additional voice scope are not requirements.
+
 # Phase 1 — Writing panes, selection actions, and voice
 
 Foundation decisions: [first writing workflow](writing-workflow.md), including local

@@ -14,7 +14,7 @@ const sepia = { id: "scheme-1", name: "Sepia", prompt: "warm sepia", createdAt: 
   textMuted: "#8a7a62", accent: "#9a4f1c", accent2: "#5b6e3a", selection: "rgba(154, 79, 28, 0.3)",
 } };
 const mock = vi.hoisted(() => ({ schemes: [] as unknown[], draft: "", setDraft: vi.fn(), setOpen: vi.fn(), remove: vi.fn(async () => {}), layout: {} as Record<string, unknown> }));
-vi.mock("../lib/buster-context", () => ({ useBuster: () => ({ ...mock.layout, store: { palette: CATPPUCCIN, tabs: [] }, backgrounds: {
+vi.mock("../lib/buster-context", () => ({ useBuster: () => ({ ...mock.layout, store: { palette: CATPPUCCIN, tabs: [], settings: {font_size:14} }, backgrounds: {
   state: { loaded: true, error: "", items: [], selected: null, strength: 0.35, animate: true },
   compile: vi.fn(), select: vi.fn(async () => {}), configure: vi.fn(async () => {}), remove: vi.fn(async () => {}),
 }, colorSchemes: {
@@ -47,7 +47,7 @@ describe("writing settings", () => {
     expect([...root.querySelectorAll("h2")].map(el => el.textContent)).toEqual(["Appearance", "Writing", "Backgrounds"]);
     let text = root.textContent!;
     for (const tab of root.querySelectorAll<HTMLButtonElement>('[role="tab"]')) { tab.click(); text += root.textContent; }
-    for (const label of ["Writing Style", "Text Size", "Note layout", "Every note uses the default layout.", "Backgrounds", "New Note", "Save As"]) expect(text).toContain(label);
+    for (const label of ["Writing Style", "Text Size", "Note layout", "Every note — saved default", "Backgrounds", "New Note", "Save As"]) expect(text).toContain(label);
     for (const label of ["Shell Font", "Shell Program", "Shell History", "New Shell", "Shell Bell", "Minimap", "Line Numbers", "Tab Size", "Insert Spaces", "Format On Save", "Auto Save Delay", "Autocomplete", "Syntax Token Colors", "Language Overrides", "Cursor Glow", "Film Grain", "Vignette", "Blog Mode Theme", "go To Symbol", "next Problem"]) expect(text).not.toContain(label);
   });
   it("switches categories with arrow keys and shows only the selected content", () => {
@@ -81,7 +81,7 @@ describe("writing settings", () => {
 
 describe("color schemes", () => {
   const button = (root: HTMLElement, text: string) => [...root.querySelectorAll("button")].find(b => b.textContent === text);
-  const pressed = (root: HTMLElement) => [...root.querySelectorAll('[aria-pressed="true"]')].map(b => b.textContent);
+  const pressed = (root: HTMLElement) => [...root.querySelectorAll('.settings-theme-content [aria-pressed="true"]')].map(b => b.textContent);
 
   it("offers Dark, Light, and Custom, with no VS Code import", () => {
     const { root } = mount();
@@ -126,4 +126,16 @@ describe("color schemes", () => {
     button(root, "Describe a scheme…")!.click();
     expect(mock.setDraft).toHaveBeenCalledTimes(1);
   });
+});
+
+it("records a single replacement binding without bubbling it into global actions and reports conflicts", async()=>{
+  const f=mount();[...f.root.querySelectorAll("button")].find(b=>b.textContent==="Hotkeys")!.click();
+  const row=[...f.root.querySelectorAll(".keybinding-row")].find(r=>r.querySelector(".keybinding-label > span")?.textContent==="Command Bar")!;
+  row.querySelector<HTMLButtonElement>(".keybinding-btn")!.click();
+  const input=row.querySelector("input")!;const background=vi.fn();window.addEventListener("keydown",background);
+  try {input.dispatchEvent(new KeyboardEvent("keydown",{key:"s",metaKey:true,bubbles:true,cancelable:true}));
+    expect(f.settings.keybindings?.["view.commandBar"]).toBe("Mod+s");expect(background).not.toHaveBeenCalled();
+    expect(f.root.querySelector(".keybinding-conflict-summary")?.textContent).toContain("1 shortcut conflict");
+    expect(f.root.textContent).toContain("one key combination");
+  } finally {window.removeEventListener("keydown",background);}
 });

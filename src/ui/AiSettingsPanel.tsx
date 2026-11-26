@@ -1,5 +1,7 @@
+import { radioGroup } from "../lib/a11y";
+import ProviderSetup from "./ProviderSetup";
 import { WebSearchSettings } from "./WebSearchSettings";
-import { Component, For, Show, createSignal, onMount } from "solid-js";
+import { Component, For, Show, createSignal, onMount, onCleanup } from "solid-js";
 import type { AppSettings } from "../lib/ipc";
 import { AI_PROVIDERS, aiProvidersStatus, type AiProvider, type ProviderStatus } from "../lib/ai-oneshot";
 
@@ -13,18 +15,24 @@ const AiSettingsPanel: Component<AiSettingsPanelProps> = (props) => {
   const [statuses, setStatuses] = createSignal<ProviderStatus[] | null>(null);
   const [checking, setChecking] = createSignal(false);
 
+  const [error, setError] = createSignal("");
+  let generation = 0;
+  onCleanup(() => generation++);
   async function refresh() {
+    const ticket = ++generation;
+    setError("");
     setChecking(true);
-    try { setStatuses(await aiProvidersStatus()); }
-    catch { setStatuses([]); }
-    finally { setChecking(false); }
+    try { const next = await aiProvidersStatus(); if (ticket === generation) setStatuses(next); }
+    catch (err) { if (ticket === generation) { setStatuses([]); setError(`Could not check AI tools: ${String(err)}`); } }
+    finally { if (ticket === generation) setChecking(false); }
   }
   onMount(() => void refresh());
 
   const status = (provider: AiProvider) => statuses()?.find(entry => entry.provider === provider);
   const state = (provider: AiProvider) => {
     const entry = status(provider);
-    if (!entry) return { tone: "checking", text: "Checking…" };
+    if (checking()) return { tone: "checking", text: "Checking…" };
+    if (!entry) return { tone: "disconnected", text: "Status unavailable" };
     if (!entry.installed) return { tone: "disconnected", text: "Not installed" };
     if (!entry.signedIn) return { tone: "disconnected", text: "Not signed in" };
     return { tone: "connected", text: "Ready" };
@@ -38,8 +46,9 @@ const AiSettingsPanel: Component<AiSettingsPanelProps> = (props) => {
       </div>
 
       <div class="ai-settings-section">
-        <h3>Provider</h3>
-        <div class="ai-provider-buttons" role="radiogroup" aria-label="AI provider">
+        <h3>Writing-action provider</h3>
+        <p>Used by Rephrase and AI review, and to start your first chat. Each saved chat keeps its own provider and model.</p>
+        <div class="ai-provider-buttons" ref={radioGroup} role="radiogroup" aria-label="Writing-action provider">
           <For each={AI_PROVIDERS}>{provider =>
             <button role="radio" aria-checked={props.settings.ai_provider === provider.id}
               class={`ai-provider-btn ${props.settings.ai_provider === provider.id ? "ai-provider-active" : ""}`}
@@ -60,6 +69,8 @@ const AiSettingsPanel: Component<AiSettingsPanelProps> = (props) => {
             <span class={`ai-status ai-status-${state(provider.id).tone}`}>{state(provider.id).text}</span>
           </div>}
         </For>
+        <Show when={error()}><p role="alert">{error()}</p></Show>
+        <ProviderSetup provider={props.settings.ai_provider} />
         <div class="ai-status-actions">
           <button class="ai-action-btn" disabled={checking()} onClick={() => void refresh()}>{checking() ? "Checking…" : "Check again"}</button>
         </div>

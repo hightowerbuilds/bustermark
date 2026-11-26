@@ -20,8 +20,9 @@ vi.mock("./SidebarTree", () => ({ setRefreshDir: vi.fn() }));
 vi.mock("../lib/ipc", () => ({}));
 let dispose: () => void;
 beforeEach(() => {
+  vi.stubGlobal("ResizeObserver", class { constructor(private callback: ResizeObserverCallback) {} observe() { this.callback([{contentRect:{width:1200}}] as ResizeObserverEntry[], this as unknown as ResizeObserver); } disconnect() {} });
   vi.stubGlobal("requestAnimationFrame", (fn: FrameRequestCallback) => { fn(0); return 1; });
-  const [store, setStore] = createStore({ activeTabId: null, splitView: null, tabs: [], notesRoot: null,
+  const [store, setStore] = createStore({ activeTabId: null, splitView: null, tabs: [], notesRoot: null, recentFiles: [],
     fileTabCounter: 0, fileTexts: {}, scrollPositions: {}, diffHunksMap: {}, lspLanguages: [],
   } as unknown as BusterStoreState);
   const engines = { get: () => undefined, delete: vi.fn() } as unknown as EngineMap;
@@ -35,7 +36,7 @@ beforeEach(() => {
     return nodes.get(tab.id)!;
   } }), createComponent(FooterNav, {})], root);
 });
-afterEach(() => { dispose(); document.body.replaceChildren(); vi.unstubAllGlobals(); });
+afterEach(() => { dispose?.(); document.body.replaceChildren(); vi.unstubAllGlobals(); });
 const click = (text: string) => [...document.querySelectorAll("button")].find(b => b.textContent === text)!.click();
 const visible = () => [...document.querySelectorAll<HTMLElement>(".tab-content")].filter(el => el.style.display !== "none");
 
@@ -43,7 +44,7 @@ describe("tab workspace", () => {
   it("shows only welcome and footer when empty and returns there on final close", () => {
     expect(document.querySelector('[role="toolbar"]')).toBeNull();
     expect(document.querySelector(".welcome-screen")).not.toBeNull();
-    expect([...document.querySelectorAll(".footer-nav button")].map(el => el.textContent)).toEqual(["New Note", "Settings"]);
+    expect([...document.querySelectorAll(".footer-nav button")].map(el => el.textContent)).toEqual(["New Note", "Settings", "Help"]);
     click("New Note");
     expect(document.querySelector(".welcome-screen")).toBeNull();
     expect(document.querySelector('[role="toolbar"]')).not.toBeNull();

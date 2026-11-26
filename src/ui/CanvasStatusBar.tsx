@@ -7,6 +7,7 @@
 
 import { Component, createSignal, createEffect, onCleanup } from "solid-js";
 import CanvasChrome, { CHROME_FONT, type HitRegion, type PaintFn } from "./canvas-chrome";
+import { onAccent } from "../lib/contrast";
 import { useBuster } from "../lib/buster-context";
 
 // ── Props ────────────────────────────────────────────────────────────
@@ -55,71 +56,20 @@ const CanvasStatusBar: Component<CanvasStatusBarProps> = (props) => {
     // Drawn in the accent color. Reading palette fields (not CSS variables) repaints the
     // canvas when the color scheme changes.
     const accent = store.palette.accent;
-    const textOnAccent = store.palette.cssCrust;
-
+    const textOnAccent = onAccent(accent);
     const regions: HitRegion[] = [];
-
-    // Background
-    ctx.fillStyle = accent;
-    ctx.fillRect(0, 0, w, h);
-
-    ctx.font = FONT;
-    ctx.textBaseline = "middle";
-    const cy = h / 2;
-
-    // ── Left side ────────────────────────────────────────────────────
-    let x = PAD;
-
-    // "BusterMark" label
-    ctx.fillStyle = textOnAccent;
-    ctx.textAlign = "left";
-    ctx.fillText("BusterMark", x, cy);
-    x += ctx.measureText("BusterMark").width + ITEM_GAP;
-
-    // File loading indicator
-    if (props.fileLoading) {
-      const loadText = `Loading${dots()}`;
-      ctx.fillStyle = textOnAccent;
-      ctx.globalAlpha = 0.7;
-      ctx.fillText(loadText, x, cy);
-      ctx.globalAlpha = 1;
-      x += ctx.measureText(loadText).width + ITEM_GAP;
-    }
-
-    // ── Right side (draw from right edge) ────────────────────────────
-    ctx.textAlign = "right";
-    let rx = w - PAD;
-
-    // Filename
-    const fileName = props.fileName || "untitled";
-    ctx.fillStyle = textOnAccent;
-    ctx.fillText(fileName, rx, cy);
-    rx -= ctx.measureText(fileName).width + ITEM_GAP;
-
-    // Line ending
-    if (props.lineEnding) {
-      ctx.fillStyle = textOnAccent;
-      ctx.fillText(props.lineEnding, rx, cy);
-      rx -= ctx.measureText(props.lineEnding).width + ITEM_GAP;
-    }
-
-    // Total lines
-    const linesText = `${props.totalLines} lines`;
-    ctx.fillText(linesText, rx, cy);
-    rx -= ctx.measureText(linesText).width + ITEM_GAP;
-
-    // Word count
-    if (props.wordCount) {
-      ctx.fillText(props.wordCount, rx, cy);
-      rx -= ctx.measureText(props.wordCount).width + ITEM_GAP;
-    }
-
-    // Cursor position
-    const cursorText = `Ln ${props.line + 1}, Col ${props.col + 1}`;
-    ctx.fillText(cursorText, rx, cy);
-    rx -= ctx.measureText(cursorText).width + ITEM_GAP;
-
-    ctx.textAlign = "left";
+    ctx.fillStyle=accent;ctx.fillRect(0,0,w,h);ctx.fillStyle=textOnAccent;ctx.font=FONT;ctx.textBaseline="middle";ctx.textAlign="left";
+    let x=PAD;
+    const draw=(text:string)=>{const width=ctx.measureText(text).width;if(x+width>w-PAD)return false;ctx.fillText(text,x,h/2);x+=width+ITEM_GAP;return true;};
+    const name=props.fileName||"BusterMark";
+    let short=name;
+    while(short.length>1&&ctx.measureText(short+"…").width>Math.min(w*.45,240))short=short.slice(0,-1);
+    draw(short===name?name:short+"…");
+    if(props.fileLoading)draw(`Loading${dots()}`);
+    if(props.fileName)draw(`Ln ${props.line+1}, Col ${props.col+1}`);
+    if(props.wordCount)draw(props.wordCount);
+    draw(`${props.totalLines} lines`);
+    if(props.lineEnding)draw(props.lineEnding);
     return regions;
   };
 

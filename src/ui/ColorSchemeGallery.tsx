@@ -1,3 +1,4 @@
+import { radioGroup } from "../lib/a11y";
 import { For, Show, createSignal } from "solid-js";
 import { useBuster } from "../lib/buster-context";
 import { SCHEME_COLOR_KEYS, type ColorScheme } from "../lib/color-schemes";
@@ -51,7 +52,7 @@ export default function ColorSchemeGallery(props: { settings: AppSettings; onCha
   return (
     <div class="scheme-gallery">
       <Show when={state.items.length > 0}>
-        <div class="bg-grid" role="radiogroup" aria-label="Saved color schemes">
+        <div class="bg-grid" ref={radioGroup} role="radiogroup" aria-label="Saved color schemes">
           <For each={state.items}>{item => <Card item={item} />}</For>
         </div>
       </Show>

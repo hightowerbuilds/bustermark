@@ -7,7 +7,7 @@ import type { Tab } from "./tab-types";
 interface FileWatcherDeps {
   getTabs: () => Tab[];
   getEngine: (tabId: string) => EditorEngine | undefined;
-  showConflictDialog: (tabId: string, fileName: string, diskContent: string) => void;
+  showConflictDialog: (tabId: string, fileName: string, diskContent: string | null) => void;
 }
 
 export async function setupFileWatcher(deps: FileWatcherDeps): Promise<() => void> {
@@ -26,7 +26,15 @@ export async function setupFileWatcher(deps: FileWatcherDeps): Promise<() => voi
       const file = await readFile(changedPath);
       diskContent = file.content;
     } catch {
-      return; // File may have been deleted
+      if (disposed || revisions.get(changedPath) !== revision) return;
+      for (const tab of deps.getTabs().filter(t => t.type === "file" && t.path === changedPath)) {
+        const engine = deps.getEngine(tab.id);
+        if (!engine) continue;
+        engine.markDirty();
+        deps.showConflictDialog(tab.id, tab.name, null);
+        showToast(`${tab.name} is missing or unreadable. Your draft is preserved; review it or use Save As.`, "info");
+      }
+      return;
     }
 
     if (disposed || revisions.get(changedPath) !== revision) return;

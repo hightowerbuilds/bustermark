@@ -7,9 +7,11 @@ const settings = { auto_save: false, auto_save_delay_ms: 10000,
 } as unknown as AppSettings;
 
 describe("note autosave policy", () => {
-  it("autosaves Markdown anywhere, independent of old global and language settings", () => {
-    for (const path of ["/Notes/one.md", "/external/two.markdown", "/external/THREE.MD"]) {
-      expect(autoSaveDelay(settings, path, "/Notes")).toBe(500);
+  it("always autosaves managed Notes and respects the explicit external choice", () => {
+    expect(autoSaveDelay(settings, "/Notes/one.md", "/Notes")).toBe(500);
+    for (const path of ["/external/two.markdown", "/Notes-other/THREE.MD"]) {
+      expect(autoSaveDelay(settings, path, "/Notes")).toBeNull();
+      expect(autoSaveDelay({...settings, auto_save:true}, path, "/Notes")).toBe(10000);
     }
   });
   it("does not attempt to autosave drafts without a file path", () => {

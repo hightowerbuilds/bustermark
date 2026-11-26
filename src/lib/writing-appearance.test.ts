@@ -53,7 +53,7 @@ describe("writing appearance preferences", () => {
     f.apply({ paddingRight: 80, alignment: "center" }, "left");
     f.appearance.revert(2);
     expect(f.appearance.inspect("left").overrides).toEqual({ paddingLeft: 60 });
-    expect(f.appearance.forTab("left").alignment).toBe("left");
+    expect(f.appearance.forTab("left").alignment).toBe(DEFAULT_WRITING_APPEARANCE.alignment);
     f.appearance.revert(3);
     expect(f.appearance.inspect("left").overrides).toEqual({});
     expect(f.appearance.inspect().canRevert).toBe(false);
@@ -67,9 +67,9 @@ describe("writing appearance preferences", () => {
     f.appearance.reset({ scope: "tab", tabId: "left", revision: 1 });
     f.appearance.revert(2);
     expect(f.appearance.inspect("left").overrides).toEqual({ columnWidth: 640 });
-    f.apply({ alignment: "center" });
+    f.apply({ alignment: "left" });
     f.appearance.revert(4);
-    expect(f.appearance.forTab().alignment).toBe("left");
+    expect(f.appearance.forTab().alignment).toBe(DEFAULT_WRITING_APPEARANCE.alignment);
     expect(JSON.parse(f.save.mock.calls[1][0])).toEqual({ version: 1, app: DEFAULT_WRITING_APPEARANCE, workspaces: {}, presets: [] });
   });
 

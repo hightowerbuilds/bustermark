@@ -11,6 +11,7 @@ import { createStore } from "solid-js/store";
 import { BusterContext, type BusterContextValue, type EngineMap } from "./buster-context";
 import type { BusterStoreState } from "./store-types";
 import type { EditorEngine } from "../editor/engine";
+import { readRecentFiles } from "./recent-files";
 import { showInfo, showError } from "./notify";
 import { createBusterActions } from "./buster-actions";
 import { createWorkbenchCommands } from "./workbench-commands";
@@ -20,7 +21,6 @@ import { clipboardWrite } from "./clipboard";
 import { createWritingReview, registerWritingReviewCommands } from "./writing-review";
 import { aiOneShot, isAiProvider } from "./ai-oneshot";
 import { lookupSelection } from "./selection-lookup";
-import { createSpeech, nativeSpeechTransport, registerSpeechCommands } from "./speech";
 import { CommandFailure } from "./feature-commands";
 import { createWritingAppearance, registerWritingAppearanceCommands, WRITING_APPEARANCE_KEY } from "./writing-appearance";
 import { createWritingFormatting, registerWritingFormattingCommands } from "./writing-format";
@@ -30,7 +30,7 @@ import { createAppCloseHandler, isAppCloseShortcut } from "./app-lifecycle";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { closeApp } from "./session";
-import { setWorkspaceRootIpc, loadBackupBuffer, watchFile, unwatchFile } from "./ipc";
+import { resolveFilePath, setWorkspaceRootIpc, loadBackupBuffer, watchFile, unwatchFile } from "./ipc";
 import type { AppSettings } from "./ipc";
 import { loadSessionFromDisk } from "./session";
 import { prepareSessionRestore } from "./session-restore";
@@ -88,7 +88,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   spread_motion: "calm",
 };
 
-const RECENT_FILES_KEY = "buster-recent-files";
+
 
 // ── Initial store state ──────────────────────────────────────
 
@@ -129,9 +129,11 @@ const INITIAL_STATE: BusterStoreState = {
   notesRoot: null,
   notesDesktopLink: null,
   notesStorageWarning: null,
+  sessionWarning: null,
+  sessionRestoreFailed: false,
   activeFilePath: null,
 
-  recentFiles: JSON.parse(localStorage.getItem(RECENT_FILES_KEY) || "[]"),
+  recentFiles: readRecentFiles(),
   tabTrapping: true,
 };
 
@@ -251,17 +253,6 @@ const BusterProvider: Component<{ children: JSX.Element }> = (props) => {
     untrack(() => writing.reconcile());
   });
   onCleanup(writing.dispose);
-  const speech = createSpeech({
-    engine: id => engines.get(id),
-    hasTab: id => store.tabs.some(tab => tab.id === id),
-    focusSource: target => { actions.switchToTab(target.tabId); focusTabPanel(target.tabId); },
-    transport: nativeSpeechTransport,
-  });
-  registerSpeechCommands(commands, speech);
-  createEffect(() => {
-    store.tabs.map(tab => tab.id);
-    untrack(() => speech.reconcile());
-  });
   const formatting = createWritingFormatting({
     tabs: () => store.tabs,
     engine: id => { engines.revision(); return engines.get(id); },
@@ -315,6 +306,8 @@ const BusterProvider: Component<{ children: JSX.Element }> = (props) => {
     text: id => engines.get(id)?.getText() ?? store.fileTexts[id],
     printers: printPrinters,
     submit: printDocument,
+    preview: request => invoke("print_preview", {request}),
+    previewPage: (jobId,page) => invoke("print_preview_page", {jobId,page}),
     choosePdfPath: async title => {
       const { save } = await import("@tauri-apps/plugin-dialog");
       return save({ title: "Save Printed Note as PDF", defaultPath: `${title.replace(/\.[^.]+$/, "")}.pdf`, filters: [{ name: "PDF", extensions: ["pdf"] }] });
@@ -331,7 +324,6 @@ const BusterProvider: Component<{ children: JSX.Element }> = (props) => {
     storage: { get: key => localStorage.getItem(key), set: (key, value) => localStorage.setItem(key, value) },
   });
   onCleanup(() => void assistant.dispose());
-  onCleanup(speech.dispose);
 
   const autoSaveInterval = setInterval(actions.saveSessionNow, 30_000);
   onCleanup(() => clearInterval(autoSaveInterval));
@@ -479,7 +471,8 @@ const BusterProvider: Component<{ children: JSX.Element }> = (props) => {
 
   // ── Restore session ─────────────────────────────────────────
 
-  (async () => {
+  const [recoveryBusy, setRecoveryBusy] = createSignal(false);
+  async function restoreSession() {
     let restoredTabId: string | null = null;
     let notesFirstRun = false;
     try {
@@ -498,6 +491,7 @@ const BusterProvider: Component<{ children: JSX.Element }> = (props) => {
         const restored = await prepareSessionRestore(session, {
           readFile: async path => (await actions.loadFileContent(path)).content,
           readBackup: loadBackupBuffer,
+          resolvePath: resolveFilePath,
         });
         setStore("workspaceRoot", session.workspace_root);
         setStore("sidebarVisible", session.tabs.some(tab => tab.type === "explorer") ? true : session.sidebar_visible ?? true);
@@ -528,8 +522,12 @@ const BusterProvider: Component<{ children: JSX.Element }> = (props) => {
         setStore("workspaceRoot", store.notesRoot);
       }
       actions.finishSessionRestore();
+      setStore("sessionWarning", null);
+      setStore("sessionRestoreFailed", false);
     } catch (error) {
       // Keep the prior on-disk session intact if recovery is incomplete.
+      setStore("sessionRestoreFailed", true);
+      setStore("sessionWarning", `Session recovery failed: ${String(error)}. Existing recovery files are preserved.`);
       console.error("Session recovery failed:", error);
       showError("Session recovery failed — automatic session saves are paused. Existing backups are preserved.");
     } finally {
@@ -538,11 +536,49 @@ const BusterProvider: Component<{ children: JSX.Element }> = (props) => {
       // tab after mounting.
       if (restoredTabId) actions.switchToTab(restoredTabId);
     }
-  })();
+  }
+  void restoreSession();
+
+  async function recoveryAction(work: () => Promise<void>) {
+    if (recoveryBusy()) return;
+    setRecoveryBusy(true);
+    try { await work(); } catch (error) { setStore("sessionWarning", String(error)); }
+    finally { setRecoveryBusy(false); }
+  }
+  const recovery = {
+    busy: recoveryBusy,
+    retry: () => recoveryAction(async () => {
+      if (store.sessionRestoreFailed) {
+        if (store.tabs.length) throw new Error("Save or export and close your current drafts before retrying the previous session.");
+        await restoreSession();
+      } else await actions.saveSessionNow(true);
+    }),
+    reveal: () => recoveryAction(async () => {
+      const path = await invoke<string>("session_recovery_dir");
+      const { openPath } = await import("@tauri-apps/plugin-opener");
+      await openPath(path);
+    }),
+    exportDrafts: () => recoveryAction(async () => {
+      const { save } = await import("@tauri-apps/plugin-dialog");
+      const path = await save({title: "Export open drafts", defaultPath: "BusterMark-recovery.json"});
+      if (!path) return;
+      const drafts = store.tabs.filter(tab => tab.type === "file").map(tab => ({name: tab.name, path: tab.path, text: engines.get(tab.id)?.getText() ?? store.fileTexts[tab.id] ?? ""}));
+      await invoke("write_selected_file", {path, content: JSON.stringify({version: 1, drafts}, null, 2), mustExist: false});
+      showInfo("Open drafts exported. Previous session backups remain in the recovery folder.");
+    }),
+    startFresh: () => recoveryAction(async () => {
+      const { confirm } = await import("@tauri-apps/plugin-dialog");
+      if (!await confirm("Keep the previous session and its backups in the recovery folder, then start saving this workspace as a new session?", {title: "Start a new recovery session", kind: "warning"})) return;
+      await invoke("archive_recovery_session");
+      actions.finishSessionRestore();
+      setStore("sessionRestoreFailed", false);
+      await actions.saveSessionNow(true);
+    }),
+  };
 
   // ── Build context value ─────────────────────────────────────
 
-  const ctx: BusterContextValue = { store, setStore, engines, actions, commands, writing, speech, appearance, formatting, search, assistant, backgrounds, colorSchemes, printing };
+  const ctx: BusterContextValue = { recovery, store, setStore, engines, actions, commands, writing, appearance, formatting, search, assistant, backgrounds, colorSchemes, printing };
 
   return (
     <BusterContext.Provider value={ctx}>

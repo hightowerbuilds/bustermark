@@ -1,3 +1,5 @@
+mod process_io;
+mod file_tools;
 mod commands;
 mod storage;
 pub mod workspace;
@@ -201,14 +203,19 @@ pub fn run() {
             commands::notes::initialize_notes_workspace,
             commands::printing::print_printers,
             commands::printing::print_document,
+            commands::printing::print_preview,
+            commands::printing::print_preview_page,
             commands::file::read_file,
+            commands::file::resolve_file_path,
             commands::file::write_file,
+            commands::file::write_selected_file,
             commands::file::list_directory,
             commands::file::move_entry,
             commands::file::create_file,
             commands::file::create_directory,
             commands::file::rename_entry,
             commands::file::delete_entry,
+            file_tools::image_dimensions,
             commands::file::read_binary_file,
             commands::file::watch_file,
             commands::file::unwatch_file,
@@ -222,6 +229,8 @@ pub fn run() {
             // Session
             commands::session::save_session,
             commands::session::load_session,
+            commands::session::session_recovery_dir,
+            commands::session::archive_recovery_session,
             commands::session::save_backup_buffer,
             commands::session::load_backup_buffer,
             commands::session::delete_backup_buffer,
@@ -232,9 +241,6 @@ pub fn run() {
             commands::session::clear_running_flag,
             // Writing tools and AI
             commands::lookup::lookup_selection_text,
-            commands::speech::speech_voices,
-            commands::speech::speech_start,
-            commands::speech::speech_control,
             commands::assistant::assistant_status,
             commands::ai_cli::ai_oneshot,
             commands::ai_cli::ai_oneshot_cancel,
@@ -246,6 +252,7 @@ pub fn run() {
             commands::web_search::web_search_save_key,
             commands::chat_history::chat_history_load,
             commands::chat_history::chat_history_save,
+            commands::chat_history::chat_history_checkpoint,
             commands::assistant::assistant_send,
             commands::assistant::assistant_interrupt,
             commands::assistant::assistant_reset,
@@ -265,9 +272,5 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
-        .run(|_app_handle, event| {
-            if let tauri::RunEvent::Exit = event {
-                commands::speech::shutdown();
-            }
-        });
+        .run(|_app_handle, _event| {});
 }

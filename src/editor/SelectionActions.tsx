@@ -59,7 +59,7 @@ export default function SelectionActions(props: Props) {
     window.addEventListener("keydown", keydown, true);
     onCleanup(() => window.removeEventListener("keydown", keydown, true));
   });
-  async function run(action: "copy" | "paste" | "lookup" | "ai" | "voice") {
+  async function run(action: "copy" | "paste" | "lookup" | "ai") {
     const captured = target();
     if (!captured || busy()) return;
     setBusy(true);
@@ -67,10 +67,6 @@ export default function SelectionActions(props: Props) {
       const result = await commands.dispatch({ requestId: crypto.randomUUID(), command: `selection ${action}`, args: { ...captured } }, "user");
       if (!result.ok) showError(result.error.message);
       else if (action === "copy") showInfo("Selection copied");
-      if (result.ok && action === "voice") {
-        dismiss();
-        requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-speech-focus]:not(:disabled)")?.focus());
-      }
       if ((action === "copy" || action === "paste") && props.active && props.tabId === captured.tabId) props.focusEditor();
     } finally { setBusy(false); }
   }
@@ -86,7 +82,7 @@ export default function SelectionActions(props: Props) {
     }}>
     <div><button disabled={busy()} onClick={() => void run("copy")}>Copy</button><button disabled={busy()} onClick={() => void run("paste")}>Paste</button>
       <button aria-label="Dismiss selection actions" title="Escape — keep selection" onClick={() => dismiss(true)}>×</button></div>
-    <div><button disabled={busy()} title="Read this selection aloud" onClick={() => void run("voice")}>Voice</button><button disabled={busy()} title="Look up in local dictionaries" onClick={() => void run("lookup")}>Look up</button><button disabled={busy()} title="Review AI suggestions beside this selection" onClick={() => void run("ai")}>AI</button>
+    <div><button disabled={busy()} title="Look up in local dictionaries" onClick={() => void run("lookup")}>Look up</button><button disabled={busy()} title="Review AI suggestions beside this selection" onClick={() => void run("ai")}>AI</button>
       <span title={`${selectionShortcut}: focus or reopen actions`} aria-label={`${selectionShortcut} opens selection actions`}>{selectionShortcut}</span></div>
   </div>}</Show>;
 }

@@ -11,7 +11,7 @@ const fx = { bgGlow: 0, cursorGlow: 10, vignette: 20, grain: 30 };
 
 const sepia: SchemeColors = {
   background: "#f4ecd8", surface: "#e9dfc6", text: "#3a2e1f", textDim: "#5e4d36",
-  textMuted: "#8a7a62", accent: "#9a4f1c", accent2: "#5b6e3a", selection: "rgba(154, 79, 28, 0.3)",
+  textMuted: "#695b45", accent: "#9a4f1c", accent2: "#5b6e3a", selection: "rgba(154, 79, 28, 0.3)",
 };
 
 function problemKeys(run: () => unknown): string[] {
@@ -190,7 +190,7 @@ describe("rebuildPalette with a color scheme", () => {
   it("falls back to Dark when the scheme is missing or the library has not loaded", () => {
     css.set("--bg-base", "#f4ecd8");
     expect(rebuild({ theme_scheme_id: "scheme-gone" }).editorBg).toBe(CATPPUCCIN.editorBg);
-    expect(css.has("--bg-base")).toBe(false);
+    expect(css.get("--bg-base")).toBe(CATPPUCCIN.cssBase);
     expect(rebuild({}, () => undefined).editorBg).toBe(CATPPUCCIN.editorBg);
   });
 
@@ -203,7 +203,7 @@ describe("rebuildPalette with a color scheme", () => {
     vi.stubGlobal("localStorage", { removeItem: (key: string) => stored.delete(key) });
     css.set("--bg-base", "#123456");
     expect(rebuild({ theme_mode: "imported" }).editorBg).toBe(CATPPUCCIN.editorBg);
-    expect(css.has("--bg-base")).toBe(false);
+    expect(css.get("--bg-base")).toBe(CATPPUCCIN.cssBase);
     expect([...stored.keys()]).toEqual(["buster-recent-files"]);
     vi.unstubAllGlobals();
   });

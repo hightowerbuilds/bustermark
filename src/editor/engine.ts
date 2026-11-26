@@ -579,28 +579,16 @@ export function createEditorEngine(initialText: string = "", filePath?: string) 
       const ls = lines();
       const results: SearchMatch[] = [];
 
-      if (opts?.regex) {
-        let re: RegExp;
-        try { re = new RegExp(query, cs ? "g" : "gi"); } catch { return []; }
-        for (let i = 0; i < ls.length; i++) {
-          re.lastIndex = 0;
-          let m: RegExpExecArray | null;
-          while ((m = re.exec(ls[i])) !== null) {
-            if (m[0].length === 0) { re.lastIndex++; continue; }
-            results.push({ line: i, start_col: m.index, end_col: m.index + m[0].length });
-          }
-        }
-      } else {
-        const q = cs ? query : query.toLowerCase();
-        for (let i = 0; i < ls.length; i++) {
-          const line = cs ? ls[i] : ls[i].toLowerCase();
-          let start = 0;
-          while (true) {
-            const pos = line.indexOf(q, start);
-            if (pos === -1) break;
-            results.push({ line: i, start_col: pos, end_col: pos + query.length });
-            start = pos + 1;
-          }
+      const pattern = opts?.regex ? query : query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      let re: RegExp;
+      try { re = new RegExp(pattern, cs ? "gu" : "giu"); } catch { return []; }
+      for (let i = 0; i < ls.length; i++) {
+        re.lastIndex = 0;
+        let match: RegExpExecArray | null;
+        while ((match = re.exec(ls[i])) !== null) {
+          results.push({ line: i, start_col: match.index, end_col: match.index + match[0].length });
+          // Empty matches are insertion points; advance one code point to avoid loops.
+          if (!match[0].length) re.lastIndex += (ls[i].codePointAt(re.lastIndex) ?? 0) > 0xffff ? 2 : 1;
         }
       }
       return results;

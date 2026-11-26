@@ -19,14 +19,19 @@ export default function PrintDialog(props: { printing: PrintingService }) {
         <div class="dirty-close-message" id="print-description">
           <strong>{state.document?.title}</strong>
           <Show when={state.document?.caller === "ai"}><span class="print-requested-by">Requested by the Language Model</span></Show>
-          <span class="print-draft-hint">Includes your current draft and unsaved changes.</span>
+          <span class="print-draft-hint">Includes the draft captured when this dialog opened. Images print as their descriptions. Print uses Georgia and Menlo on white paper; editor colors, fonts and effects are omitted.</span>
         </div>
+        <section class="print-preview" aria-label="Captured print preview">
+          <Show when={state.preview}>{preview=><><img src={preview().image} alt={`Print preview page ${state.previewPage} of ${preview().pageCount}`} /><div class="print-page-controls"><button type="button" disabled={state.previewBusy||state.previewPage<=1} onClick={()=>void printing.showPreviewPage(state.previewPage-1)}>Previous page</button><span role="status">Page {state.previewPage} of {preview().pageCount}</span><button type="button" disabled={state.previewBusy||state.previewPage>=preview().pageCount} onClick={()=>void printing.showPreviewPage(state.previewPage+1)}>Next page</button></div></>}</Show>
+          <Show when={state.previewBusy}><p role="status">Preparing exact page preview…</p></Show>
+          <Show when={state.previewError}><p role="alert">{state.previewError} <button type="button" onClick={()=>void printing.refreshPreview()}>Refresh preview</button></p></Show>
+        </section>
         <fieldset disabled={state.busy || state.loading}>
           <label class="print-field">Destination
             <select aria-label="Print destination" value={state.options.destination === "pdf" ? "pdf" : `printer:${state.options.printerId}`}
               onChange={event => {
                 const value = event.currentTarget.value;
-                printing.update(value === "pdf" ? { destination: "pdf" } : { destination: "printer", printerId: value.slice(8) });
+                printing.update(value === "pdf" ? { destination: "pdf" } : { destination: "printer", printerId: value.slice(8), duplex: "one-sided" });
               }}>
               <For each={state.printers}>{printer => <option value={`printer:${printer.id}`}>{printer.name}{printer.isDefault ? " (default)" : ""}</option>}</For>
               <option value="pdf">Save as PDF</option>
@@ -49,9 +54,9 @@ export default function PrintDialog(props: { printing: PrintingService }) {
           </div>
           <Show when={state.options.pages === "range"}>
             <div class="print-fields">
-              <label class="print-field">First page<input aria-label="First page" type="number" min="1" max="10000" step="1" value={state.options.firstPage}
+              <label class="print-field">First page<input aria-label="First page" type="number" min="1" max={state.preview?.pageCount ?? 10000} step="1" value={state.options.firstPage}
                 onInput={event => printing.update({ firstPage: event.currentTarget.valueAsNumber })} /></label>
-              <label class="print-field">Last page<input aria-label="Last page" type="number" min="1" max="10000" step="1" value={state.options.lastPage}
+              <label class="print-field">Last page<input aria-label="Last page" type="number" min="1" max={state.preview?.pageCount ?? 10000} step="1" value={state.options.lastPage}
                 onInput={event => printing.update({ lastPage: event.currentTarget.valueAsNumber })} /></label>
             </div>
           </Show>
@@ -70,9 +75,10 @@ export default function PrintDialog(props: { printing: PrintingService }) {
           <Show when={state.options.destination === "printer"}>
             <label class="print-field">Sides
               <select aria-label="Print sides" value={state.options.duplex} onChange={event => printing.update({ duplex: event.currentTarget.value as typeof state.options.duplex })}>
-                <option value="one-sided">Single-sided</option><option value="two-sided-long-edge">Double-sided · long edge</option><option value="two-sided-short-edge">Double-sided · short edge</option>
+                <option value="one-sided">Single-sided</option><option disabled={!state.printers.find(p=>p.id===state.options.printerId)?.supportsDuplex} value="two-sided-long-edge">Double-sided · long edge</option><option disabled={!state.printers.find(p=>p.id===state.options.printerId)?.supportsDuplex} value="two-sided-short-edge">Double-sided · short edge</option>
               </select>
             </label>
+            <Show when={!state.printers.find(p=>p.id===state.options.printerId)?.supportsDuplex}><p class="print-hint">This printer does not advertise automatic double-sided printing.</p></Show>
           </Show>
         </fieldset>
         <Show when={state.loading}><p class="print-hint" role="status">Finding printers…</p></Show>
@@ -80,7 +86,7 @@ export default function PrintDialog(props: { printing: PrintingService }) {
         <Show when={state.error}><p class="print-error" role="alert">{state.error}</p></Show>
         <div class="dirty-close-buttons">
           <button type="button" class="dirty-close-btn cancel" disabled={state.busy} onClick={printing.cancel}>Cancel</button>
-          <button type="submit" class="dirty-close-btn save" disabled={state.busy || state.loading}>
+          <button type="submit" class="dirty-close-btn save" disabled={state.busy || state.loading || state.previewBusy || !state.preview}>
             {state.busy ? "Preparing…" : state.options.destination === "pdf" ? "Save PDF…" : "Print"}
           </button>
         </div>

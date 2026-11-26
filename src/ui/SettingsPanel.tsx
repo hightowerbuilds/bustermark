@@ -17,7 +17,7 @@ interface SettingsPanelProps {
 
 type SettingsItem =
   | { id: string; type: "number"; key: keyof AppSettings; label: string; description: string; min: number; max: number; step: number }
-  | { id: string; type: "theme" | "blog_theme" | "spread_motion" | "note_layout" };
+  | { id: string; type: "autosave" | "theme" | "blog_theme" | "spread_motion" | "note_layout" };
 
 const SETTINGS_TABS = ["Appearances", "Hotkeys"] as const;
 type SettingsTab = typeof SETTINGS_TABS[number];
@@ -27,11 +27,12 @@ const SETTINGS_SECTIONS: { title: string; description?: string; items: SettingsI
     { id: "theme", type: "theme" },
     { id: "ui_zoom", type: "number", key: "ui_zoom", label: "Interface Size", description: "Make the whole app larger or smaller", min: 50, max: 200, step: 10 },
   ] },
-  { title: "Writing", description: "Markdown notes save automatically after you pause typing, wherever they are stored.", items: [
+  { title: "Writing", description: "Notes-folder files always autosave after a pause. External documents use the choice below.", items: [
+    { id: "auto_save", type: "autosave" },
     { id: "blog_theme", type: "blog_theme" },
     { id: "spread_motion", type: "spread_motion" },
     { id: "note_layout", type: "note_layout" },
-    { id: "font_size", type: "number", key: "font_size", label: "Text Size", description: "Default text size for notes and shells; note appearance overrides can change it", min: 10, max: 32, step: 1 },
+    { id: "font_size", type: "number", key: "font_size", label: "Text Size", description: "Default text size for notes; note appearance overrides can change it", min: 10, max: 32, step: 1 },
   ] },
 ];
 
@@ -40,10 +41,10 @@ const WRITING_SHORTCUT_LABELS: Record<string, string> = {
   "file.openFolder": "Open Folder", "file.print": "Print",
   "view.commandPalette": "Find a Command or Document", "view.showCommands": "Show Commands",
   "view.settings": "Settings", "view.keybindings": "Keyboard Shortcuts", "view.toggleSidebar": "Show / Hide File Explorer",
+  "view.commandBar": "Command Bar", "assistant.toggle": "Language Model",
   "editor.find": "Find in Note", "editor.zoomIn": "Increase Interface Size", "editor.zoomOut": "Decrease Interface Size",
   "editor.zoomReset": "Reset Interface Size", "view.focusNextRegion": "Focus Next Area", "view.focusPrevRegion": "Focus Previous Area",
 };
-const writingShortcut = (id: string) => id in WRITING_SHORTCUT_LABELS || id.startsWith("tabs.");
 
 // --- Component ---
 
@@ -82,6 +83,8 @@ const SettingsPanel: Component<SettingsPanelProps> = (props) => {
 
   function renderItem(item: SettingsItem) {
     switch (item.type) {
+      case "autosave":
+        return <label class="settings-row-content"><span>Autosave external documents (including Markdown)<span class="settings-desc">When off, use Save. Recovery backups still protect unsaved drafts.</span></span><input type="checkbox" checked={props.settings.auto_save} onChange={e => update("auto_save", e.currentTarget.checked)} /></label>;
       case "number":
         return (
           <div class="settings-row-content">
@@ -92,6 +95,7 @@ const SettingsPanel: Component<SettingsPanelProps> = (props) => {
             <div class="settings-number">
               <button
                 class="settings-num-btn"
+                aria-label={`Decrease ${item.label}`} disabled={(props.settings[item.key] as number) <= item.min}
                 onClick={() => {
                   const v = (props.settings[item.key] as number) - item.step;
                   if (v >= item.min) update(item.key, v);
@@ -100,6 +104,7 @@ const SettingsPanel: Component<SettingsPanelProps> = (props) => {
               <span class="settings-num-value">{props.settings[item.key] as number}</span>
               <button
                 class="settings-num-btn"
+                aria-label={`Increase ${item.label}`} disabled={(props.settings[item.key] as number) >= item.max}
                 onClick={() => {
                   const v = (props.settings[item.key] as number) + item.step;
                   if (v <= item.max) update(item.key, v);
@@ -156,7 +161,7 @@ const SettingsPanel: Component<SettingsPanelProps> = (props) => {
                 <div class="settings-hue-controls">
                   <input
                     type="range"
-                    class="settings-hue-slider"
+                    class="settings-hue-slider" aria-label="Color scheme hue"
                     min="0"
                     max="360"
                     step="1"
@@ -182,7 +187,7 @@ const SettingsPanel: Component<SettingsPanelProps> = (props) => {
               <For each={[{ id: "off", label: "Off" }, { id: "calm", label: "Calm" }, { id: "wild", label: "Wild" }]}>
                 {(m) => (
                   <button
-                    class={`settings-theme-btn ${current() === m.id ? "settings-theme-btn-active" : ""}`}
+                    class={`settings-theme-btn ${current() === m.id ? "settings-theme-btn-active" : ""}`} aria-pressed={current() === m.id}
                     onClick={() => update("spread_motion", m.id)}
                   >{m.label}</button>
                 )}
@@ -205,7 +210,7 @@ const SettingsPanel: Component<SettingsPanelProps> = (props) => {
               <For each={[...BLOG_THEMES]}>
                 {(t) => (
                   <button
-                    class={`settings-theme-btn ${current() === t.id ? "settings-theme-btn-active" : ""}`}
+                    class={`settings-theme-btn ${current() === t.id ? "settings-theme-btn-active" : ""}`} aria-pressed={current() === t.id}
                     onClick={() => update("blog_theme", t.id)}
                   >{t.label}</button>
                 )}
@@ -252,7 +257,7 @@ const SettingsPanel: Component<SettingsPanelProps> = (props) => {
 
     const parts: string[] = [];
     if (e.metaKey) parts.push("Mod");
-    else if (e.ctrlKey) parts.push("Mod");
+    if (e.ctrlKey) parts.push(navigator.platform.startsWith("Mac") ? "Ctrl" : "Mod");
     if (e.shiftKey) parts.push("Shift");
     if (e.altKey) parts.push("Alt");
 
@@ -330,7 +335,8 @@ const SettingsPanel: Component<SettingsPanelProps> = (props) => {
           </div>
         </Show>
 
-        <For each={keybindingEntries().filter(entry => writingShortcut(entry.id))}>
+        <p class="settings-desc">Rebinding records one key combination. The default Keyboard Shortcuts command also supports Cmd+K, then Cmd+S; rebinding it replaces that chord.</p>
+        <For each={keybindingEntries()}>
           {(entry) => {
             const conflict = () => conflictMessage(entry.id);
             return (
@@ -353,7 +359,9 @@ const SettingsPanel: Component<SettingsPanelProps> = (props) => {
                 }>
                   <input
                     class="keybinding-input"
-                    placeholder="Press keys..."
+                    data-shortcut-recording="true"
+                    aria-label={`Record shortcut for ${entry.label}`}
+                    placeholder="Press one combination…"
                     value={recordedKey() ? formatHotkey(recordedKey()) : ""}
                     onKeyDown={handleKeyRecord}
                     ref={(el) => requestAnimationFrame(() => el.focus())}

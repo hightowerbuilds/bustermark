@@ -80,7 +80,7 @@ const FindReplace: Component<FindReplaceProps> = (props) => {
     // Validate regex before searching
     if (context.regex) {
       try {
-        new RegExp(context.query);
+        new RegExp(context.query, "u");
         setRegexError(null);
       } catch (e) {
         setRegexError((e as Error).message);
@@ -135,69 +135,41 @@ const FindReplace: Component<FindReplaceProps> = (props) => {
     props.onJumpTo(m[prev].line, m[prev].start_col);
   }
 
-  /** Compute replacement text, handling regex capture groups ($1, $2, etc.) */
-  function computeReplacement(matchLine: string, matchStart: number, matchEnd: number): string {
-    const repl = replacement();
-    if (!repl) return "";
-    if (!useRegex()) return repl;
-    try {
-      const re = new RegExp(query(), caseSensitive() ? "" : "i");
-      const matched = matchLine.substring(matchStart, matchEnd);
-      return matched.replace(re, repl);
-    } catch {
-      return repl;
+  /** Sticky matching preserves the original full-line context and native $ substitutions. */
+  function computeReplacement(line: string, start: number, end: number): string {
+    if (!useRegex()) return replacement();
+    const re = new RegExp(query(), caseSensitive() ? "uy" : "iuy");
+    re.lastIndex = start;
+    const updated = line.replace(re, replacement());
+    return updated.slice(start, updated.length - (line.length - end));
+  }
+
+  const [replaced, setReplaced] = createSignal("");
+  function applyReplacements(selected: SearchMatch[]) {
+    const eng = currentSearch()?.engine;
+    if (!eng || !selected.length) return;
+    const original = eng.lines();
+    const edits = selected.map(match => ({ ...match,
+      text: computeReplacement(original[match.line], match.start_col, match.end_col),
+    }));
+    const lines = original.slice();
+    for (const edit of edits.slice().reverse()) {
+      lines[edit.line] = lines[edit.line].slice(0, edit.start_col) + edit.text + lines[edit.line].slice(edit.end_col);
     }
-  }
-
-  function replaceCurrent() {
-    const eng = currentSearch()?.engine;
-    if (!eng || currentIdx() < 0) return;
-    const m = matches()[currentIdx()];
-    if (!m) return;
-
-    const line = eng.getLine(m.line);
-    const replText = computeReplacement(line, m.start_col, m.end_col);
-
-    // Publish a single refresh after delete + insert, never intermediate offsets.
-    batch(() => {
-      eng.deleteRange(
-        { line: m.line, col: m.start_col },
-        { line: m.line, col: m.end_col }
-      );
-      if (replText) {
-        eng.setCursor({ line: m.line, col: m.start_col });
-        eng.insert(replText);
-      }
-    });
-  }
-
-  function replaceAllMatches() {
-    const eng = currentSearch()?.engine;
-    if (!eng || matches().length === 0) return;
-
-    // One undo step and one reactive refresh for the complete replacement.
-    const m = [...matches()].reverse();
+    const first = edits[0];
+    const caret = { line: first.line, col: first.start_col };
     batch(() => {
       eng.beginUndoGroup();
-      try {
-        for (const match of m) {
-          const line = eng.getLine(match.line);
-          const replText = computeReplacement(line, match.start_col, match.end_col);
-
-          eng.deleteRange(
-            { line: match.line, col: match.start_col },
-            { line: match.line, col: match.end_col }
-          );
-          if (replText) {
-            eng.setCursor({ line: match.line, col: match.start_col });
-            eng.insert(replText);
-          }
-        }
-      } finally {
-        eng.endUndoGroup();
-      }
+      try { eng.replaceDocument(lines.join("\n"), { anchor: caret, head: caret }); }
+      finally { eng.endUndoGroup(); }
+      setReplaced(`Replaced ${edits.length} ${edits.length === 1 ? "match" : "matches"}`);
     });
   }
+  function replaceCurrent() {
+    const match = matches()[currentIdx()];
+    if (match) applyReplacements([match]);
+  }
+  function replaceAllMatches() { applyReplacements(matches()); }
 
   function handleKeyDown(e: KeyboardEvent) {
     if (e.key === "Escape") {
@@ -208,11 +180,11 @@ const FindReplace: Component<FindReplaceProps> = (props) => {
     } else if (e.key === "Enter" && e.shiftKey) {
       e.preventDefault();
       jumpPrev();
-    } else if ((e.altKey || e.metaKey) && e.key === "c") {
+    } else if (e.altKey && !e.metaKey && !e.ctrlKey && e.key === "c") {
       // Alt+C or Cmd+Alt+C — toggle case sensitivity
       e.preventDefault();
       setCaseSensitive(!caseSensitive());
-    } else if ((e.altKey || e.metaKey) && e.key === "r") {
+    } else if (e.altKey && !e.metaKey && !e.ctrlKey && e.key === "r") {
       // Alt+R or Cmd+Alt+R — toggle regex
       e.preventDefault();
       setUseRegex(!useRegex());
@@ -272,6 +244,7 @@ const FindReplace: Component<FindReplaceProps> = (props) => {
         </button>
         <button class="find-btn find-close" onClick={props.onClose}>x</button>
       </div>
+      <span class="find-result-status" role="status">{replaced()}</span>
       {showReplace() && (
         <div class="find-row">
           <input
